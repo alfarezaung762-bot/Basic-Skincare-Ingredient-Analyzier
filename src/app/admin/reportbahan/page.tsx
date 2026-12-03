@@ -1,14 +1,17 @@
 // src/app/admin/reportbahan/page.tsx
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { motion, AnimatePresence } from "framer-motion";
-import { splitAliases } from "@/lib/splitAliases";
 import { AccessDeniedModal } from "@/components/admin/AccessDeniedModal";
 import AdminHeader from "@/components/admin/AdminHeader";
 import { useDeepResearch, ResearchEngine } from "@/components/DeepResearchProvider";
+
+const ITEMS_PER_PAGE = 10;
+const SEARCH_DEBOUNCE_MS = 500;
+const POLL_INTERVAL_MS = 5000;
 
 interface UnknownReport {
   id: string;
@@ -26,125 +29,310 @@ interface MismatchReport {
   analyzedBy?: string | null;
 }
 
+interface PaginationMeta {
+  page: number;
+  limit: number;
+  totalItems: number;
+  totalPages: number;
+}
+
+interface ReportStats {
+  unknownCount: number;
+  mismatchGroupCount: number;
+}
+
+interface AdminProfile {
+  username?: string;
+  role?: string;
+  permissions?: unknown;
+}
+
+const emptySubscribe = () => () => {};
+
+function readSessionValue(key: string, fallback: string): string {
+  if (typeof window === "undefined") return fallback;
+  return sessionStorage.getItem(key) ?? fallback;
+}
+
+function getPaginationRange(currentPage: number, totalPages: number): (number | "ellipsis")[] {
+  if (totalPages <= 7) {
+    return Array.from({ length: totalPages }, (_, i) => i + 1);
+  }
+
+  const pages: (number | "ellipsis")[] = [1];
+  const left = Math.max(2, currentPage - 1);
+  const right = Math.min(totalPages - 1, currentPage + 1);
+
+  if (left > 2) pages.push("ellipsis");
+  for (let p = left; p <= right; p++) pages.push(p);
+  if (right < totalPages - 1) pages.push("ellipsis");
+  pages.push(totalPages);
+
+  return pages;
+}
+
+const containerVariants = {
+  hidden: { opacity: 0 },
+  visible: { opacity: 1, transition: { staggerChildren: 0.04 } },
+};
+
+const itemVariants = {
+  hidden: { opacity: 0, x: -12 },
+  visible: { opacity: 1, x: 0 },
+};
+
 export default function AdminReportBahan() {
   const router = useRouter();
+  const isHydrated = useSyncExternalStore(
+    emptySubscribe,
+    () => true,
+    () => false
+  );
 
   const [unknownReports, setUnknownReports] = useState<UnknownReport[]>([]);
+  const [unknownPagination, setUnknownPagination] = useState<PaginationMeta>({
+    page: 1,
+    limit: ITEMS_PER_PAGE,
+    totalItems: 0,
+    totalPages: 1,
+  });
   const [mismatchReports, setMismatchReports] = useState<MismatchReport[]>([]);
-  const [ingredients, setIngredients] = useState<any[]>([]);
+  const [mismatchAliases, setMismatchAliases] = useState<Record<string, string>>({});
+  const [stats, setStats] = useState<ReportStats>({ unknownCount: 0, mismatchGroupCount: 0 });
+
   const [isLoading, setIsLoading] = useState(true);
+  const [refreshNonce, setRefreshNonce] = useState(0);
+  const [settledQueryKey, setSettledQueryKey] = useState("");
 
-  // STATE BARU: Keamanan & Hak Akses Lintas Batas
-  const [isViewer, setIsViewer] = useState(false);
-  const [canManageKamus, setCanManageKamus] = useState(false);
-  const [isSuperAdmin, setIsSuperAdmin] = useState(false);
-  const [isAuthorized, setIsAuthorized] = useState(false);
-  const [accessDeniedMessage, setAccessDeniedMessage] = useState("");
-  const [adminName, setAdminName] = useState("");
-  const [adminRole, setAdminRole] = useState("");
-
-  const [activeTab, setActiveTab] = useState<"SYSTEM" | "USER">("SYSTEM");
+  const [activeTab, setActiveTab] = useState<"SYSTEM" | "USER">(() =>
+    readSessionValue("reportbahan_tab", "SYSTEM") === "USER" ? "USER" : "SYSTEM"
+  );
   const [selectedIngredient, setSelectedIngredient] = useState<string | null>(null);
 
-  // STATE DEEP RESEARCH
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  // STATE SEARCH DEBOUNCE, SORT & PAGINATION
+  const [searchQuery, setSearchQuery] = useState(() => readSessionValue("reportbahan_search", ""));
+  const [debouncedSearch, setDebouncedSearch] = useState(() =>
+    readSessionValue("reportbahan_search", "")
+  );
+  const [sortBy, setSortBy] = useState(() =>
+    readSessionValue("reportbahan_sort", "MOST_REPORTED")
+  );
+  const [currentPage, setCurrentPage] = useState(() =>
+    Math.max(1, Number.parseInt(readSessionValue("reportbahan_page", "1"), 10) || 1)
+  );
+
+  // STATE DEEP RESEARCH (Map id -> name agar seleksi bertahan lintas halaman)
+  const [selectedItems, setSelectedItems] = useState<Record<string, string>>({});
+  const [isSelectingAll, setIsSelectingAll] = useState(false);
   const { isResearching, startResearch } = useDeepResearch();
-  const [selectedEngine, setSelectedEngine] = useState<ResearchEngine>({ provider: "gemini", model: "gemini-2.5-pro" });
+  const [selectedEngine, setSelectedEngine] = useState<ResearchEngine>({
+    provider: "gemini",
+    model: "gemini-2.5-pro",
+  });
   const [customEndpoint, setCustomEndpoint] = useState("");
-  const [searchQuery, setSearchQuery] = useState("");
   const [useLiveSearch, setUseLiveSearch] = useState(false);
   const [autoReportUnknowns, setAutoReportUnknowns] = useState(true);
 
-  // ========================================================
-  // 1. PENGAMANAN HALAMAN (ROUTE GUARD) & POLLING DATA
-  // ========================================================
-  useEffect(() => {
-    const profileString = sessionStorage.getItem("adminProfile");
+  // EVALUASI PROFIL & HAK AKSES DARI SESSION STORAGE
+  const authState = useMemo(() => {
+    if (!isHydrated) {
+      return {
+        status: "loading" as const,
+        adminName: "",
+        adminRole: "",
+        isViewer: false,
+        canManageKamus: false,
+        isSuperAdmin: false,
+        hasBannerPermission: false,
+        accessDeniedMessage: "",
+      };
+    }
 
+    const profileString = sessionStorage.getItem("adminProfile");
     if (!profileString) {
-      router.push("/admin/login");
-      return;
+      return {
+        status: "unauthenticated" as const,
+        adminName: "",
+        adminRole: "",
+        isViewer: false,
+        canManageKamus: false,
+        isSuperAdmin: false,
+        hasBannerPermission: false,
+        accessDeniedMessage: "",
+      };
     }
 
     try {
-      const profile = JSON.parse(profileString);
-      setAdminName(profile.username || "Admin");
-      setAdminRole(profile.role || "STAFF");
-      const superAdminCheck = profile.role === "SUPERADMIN";
-      const isViewOnly = profile.role === "VIEWER";
-      const hasTinjauanAccess = profile.permissions && profile.permissions.includes("MANAGE_TINJAUAN");
-      const hasKamusAccess = profile.permissions && profile.permissions.includes("MANAGE_KAMUS");
+      const profile = JSON.parse(profileString) as AdminProfile;
+      const role = profile.role || "STAFF";
+      const superAdminCheck = role === "SUPERADMIN";
+      const isViewOnly = role === "VIEWER";
+      const permissions = Array.isArray(profile.permissions)
+        ? profile.permissions.filter((p): p is string => typeof p === "string")
+        : [];
+      const hasTinjauanAccess = permissions.includes("MANAGE_TINJAUAN");
+      const hasKamusAccess = permissions.includes("MANAGE_KAMUS");
 
-      // Tolak jika bukan Superadmin, bukan Viewer, dan tidak punya izin Manage Tinjauan
       if (!superAdminCheck && !isViewOnly && !hasTinjauanAccess) {
-        setAccessDeniedMessage("Anda tidak memiliki wewenang memantau Pusat Tinjauan.");
-        return;
+        return {
+          status: "denied" as const,
+          adminName: profile.username || "Admin",
+          adminRole: role,
+          isViewer: isViewOnly,
+          canManageKamus: false,
+          isSuperAdmin: superAdminCheck,
+          hasBannerPermission: false,
+          accessDeniedMessage: "Anda tidak memiliki wewenang memantau Pusat Tinjauan.",
+        };
       }
 
-      // Tetapkan status Hak Akses ke dalam State
-      setIsViewer(isViewOnly);
-      setIsSuperAdmin(superAdminCheck);
-      // Seseorang bisa menekan tombol Buat/Edit Kamus JIKA mereka Superadmin ATAU punya izin Kamus (dan BUKAN Viewer)
-      setCanManageKamus((superAdminCheck || hasKamusAccess) && !isViewOnly);
-      setIsAuthorized(true);
+      return {
+        status: "authorized" as const,
+        adminName: profile.username || "Admin",
+        adminRole: role,
+        isViewer: isViewOnly,
+        canManageKamus: (superAdminCheck || hasKamusAccess) && !isViewOnly,
+        isSuperAdmin: superAdminCheck,
+        hasBannerPermission:
+          superAdminCheck || (role === "ADMIN" && permissions.includes("MANAGE_BENNER")),
+        accessDeniedMessage: "",
+      };
+    } catch {
+      return {
+        status: "corrupt" as const,
+        adminName: "",
+        adminRole: "",
+        isViewer: false,
+        canManageKamus: false,
+        isSuperAdmin: false,
+        hasBannerPermission: false,
+        accessDeniedMessage: "",
+      };
+    }
+  }, [isHydrated]);
 
-      // Mulai Tarik Data
-      fetchReports(true);
+  const isAuthorized = authState.status === "authorized";
 
-      const intervalId = setInterval(() => {
-        fetchReports(false);
-      }, 5000);
-
-      return () => clearInterval(intervalId);
-
-    } catch (error) {
+  // REDIRECT JIKA BELUM LOGIN / SESI RUSAK
+  useEffect(() => {
+    if (authState.status === "corrupt") {
       sessionStorage.clear();
       router.push("/admin/login");
+    } else if (authState.status === "unauthenticated") {
+      router.push("/admin/login");
     }
-  }, [router]);
+  }, [authState.status, router]);
 
-  const fetchReports = async (isInitial = false) => {
-    if (isInitial) setIsLoading(true);
+  // TARIK KONFIGURASI AUTO-REPORT SEKALI SAAT HALAMAN DIBUKA
+  useEffect(() => {
+    if (!isAuthorized) return;
+    const controller = new AbortController();
 
-    try {
-      const [reportsRes, ingredientsRes, aiConfigRes] = await Promise.all([
-        fetch("/api/admin/reportbahan"),
-        fetch("/api/ingredients"),
-        fetch("/api/admin/deep-research/ai-config")
-      ]);
+    fetch("/api/admin/deep-research/ai-config", {
+      signal: controller.signal,
+      cache: "no-store",
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data) setAutoReportUnknowns(data.autoReportUnknowns ?? true);
+      })
+      .catch((error: unknown) => {
+        if (error instanceof DOMException && error.name === "AbortError") return;
+        console.error("Gagal mengambil ai-config:", error);
+      });
 
-      if (reportsRes.ok && ingredientsRes.ok && aiConfigRes.ok) {
-        const data = await reportsRes.json();
-        const ingredientsData = await ingredientsRes.json();
-        const aiConfigData = await aiConfigRes.json();
-        setAutoReportUnknowns(aiConfigData.autoReportUnknowns ?? true);
+    return () => controller.abort();
+  }, [isAuthorized]);
 
-        // Bangun kamus nama dan alias yang sudah ada (normalisasi)
-        const normalizeString = (str: string) => str ? str.toLowerCase().replace(/[\s\-_]+/g, "") : "";
-        const existingSet = new Set<string>();
+  // DEBOUNCE SEARCH (0.5 detik)
+  useEffect(() => {
+    if (!isAuthorized) return;
+    if (searchQuery === debouncedSearch) return;
 
-        ingredientsData.forEach((item: any) => {
-          existingSet.add(normalizeString(item.name));
-          if (item.aliases) {
-            splitAliases(item.aliases).forEach(cleanAlias => {
-              existingSet.add(cleanAlias);
-            });
-          }
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchQuery);
+      setCurrentPage(1);
+    }, SEARCH_DEBOUNCE_MS);
+
+    return () => clearTimeout(timer);
+  }, [searchQuery, debouncedSearch, isAuthorized]);
+
+  // SIMPAN FILTER, TAB, SORT & HALAMAN KE SESSION STORAGE
+  useEffect(() => {
+    if (!isHydrated) return;
+    sessionStorage.setItem("reportbahan_tab", activeTab);
+    sessionStorage.setItem("reportbahan_search", searchQuery);
+    sessionStorage.setItem("reportbahan_sort", sortBy);
+    sessionStorage.setItem("reportbahan_page", String(currentPage));
+  }, [activeTab, searchQuery, sortBy, currentPage, isHydrated]);
+
+  const trimmedSearch = debouncedSearch.trim();
+  const queryKey = `${currentPage}|${trimmedSearch}|${sortBy}`;
+  const isFetching = isAuthorized && settledQueryKey !== queryKey;
+
+  // TARIK DATA PAGINATED DARI SERVER + CANCEL STALE REQUEST
+  useEffect(() => {
+    if (!isAuthorized) return;
+
+    const controller = new AbortController();
+    const params = new URLSearchParams({
+      page: String(currentPage),
+      limit: String(ITEMS_PER_PAGE),
+      sort: sortBy,
+    });
+
+    if (trimmedSearch) {
+      params.set("search", trimmedSearch);
+    }
+
+    (async () => {
+      try {
+        const res = await fetch(`/api/admin/reportbahan?${params.toString()}`, {
+          signal: controller.signal,
+          cache: "no-store",
         });
 
-        // Filter unknownReports yang belum ada di database
-        const filteredUnknownReports = (data.unknownReports || []).filter((r: any) => !existingSet.has(normalizeString(r.name)));
-
-        setUnknownReports(filteredUnknownReports);
-        setMismatchReports(data.mismatchReports || []);
-        setIngredients(ingredientsData);
+        if (res.ok) {
+          const data = await res.json();
+          setUnknownReports(Array.isArray(data.unknownReports) ? data.unknownReports : []);
+          if (data.unknownPagination) {
+            setUnknownPagination(data.unknownPagination);
+            if (data.unknownPagination.page !== currentPage) {
+              setCurrentPage(data.unknownPagination.page);
+            }
+          }
+          setMismatchReports(Array.isArray(data.mismatchReports) ? data.mismatchReports : []);
+          setMismatchAliases(data.mismatchAliases ?? {});
+          if (data.stats) {
+            setStats(data.stats);
+          }
+        }
+      } catch (error: unknown) {
+        if (error instanceof DOMException && error.name === "AbortError") return;
+        console.error("Gagal mengambil laporan:", error);
+      } finally {
+        if (!controller.signal.aborted) {
+          setIsLoading(false);
+          setSettledQueryKey(queryKey);
+        }
       }
-    } catch (error) {
-      console.error("Gagal mengambil laporan:", error);
-    } finally {
-      if (isInitial) setIsLoading(false);
-    }
-  };
+    })();
+
+    return () => controller.abort();
+  }, [isAuthorized, currentPage, trimmedSearch, sortBy, refreshNonce, queryKey]);
+
+  // POLLING RINGAN SETIAP 5 DETIK (HANYA SAAT TAB BROWSER AKTIF)
+  useEffect(() => {
+    if (!isAuthorized) return;
+
+    const intervalId = setInterval(() => {
+      if (document.visibilityState === "visible") {
+        setRefreshNonce((n) => n + 1);
+      }
+    }, POLL_INTERVAL_MS);
+
+    return () => clearInterval(intervalId);
+  }, [isAuthorized]);
 
   const handleLogout = () => {
     sessionStorage.removeItem("isAdminAuth");
@@ -153,47 +341,57 @@ export default function AdminReportBahan() {
   };
 
   const handleDeleteUnknown = async (id: string, name: string) => {
-    if (isViewer) return; // Cegah Viewer jika memaksa fungsi
+    if (authState.isViewer) return;
 
     if (!window.confirm(`Abaikan dan hapus bahan "${name}" dari antrean sistem?`)) return;
     try {
       const res = await fetch(`/api/admin/reportbahan?id=${id}&type=unknown`, { method: "DELETE" });
-      if (res.ok) setUnknownReports(prev => prev.filter(r => r.id !== id));
-    } catch (error) {
+      if (res.ok) {
+        setSelectedItems((prev) => {
+          if (!(id in prev)) return prev;
+          const next = { ...prev };
+          delete next[id];
+          return next;
+        });
+        setRefreshNonce((n) => n + 1);
+      }
+    } catch {
       alert("Terjadi kesalahan.");
     }
   };
 
   const handleDeleteMismatchGroup = async (ingredientName: string) => {
-    if (isViewer) return; // Cegah Viewer jika memaksa fungsi
+    if (authState.isViewer) return;
 
-    if (!window.confirm(`Abaikan dan hapus semua laporan pengguna terkait "${ingredientName}"?`)) return;
+    if (!window.confirm(`Abaikan dan hapus semua laporan pengguna terkait "${ingredientName}"?`))
+      return;
 
-    const reportsToDelete = mismatchReports.filter(r => r.ingredientName === ingredientName);
+    const reportsToDelete = mismatchReports.filter((r) => r.ingredientName === ingredientName);
 
     try {
       await Promise.all(
-        reportsToDelete.map(r =>
+        reportsToDelete.map((r) =>
           fetch(`/api/admin/reportbahan?id=${r.id}&type=mismatch`, { method: "DELETE" })
         )
       );
 
-      setMismatchReports(prev => prev.filter(r => r.ingredientName !== ingredientName));
+      setMismatchReports((prev) => prev.filter((r) => r.ingredientName !== ingredientName));
       setSelectedIngredient(null);
-    } catch (error) {
+      setRefreshNonce((n) => n + 1);
+    } catch {
       alert("Terjadi kesalahan saat menghapus laporan pengguna.");
     }
   };
 
   const handleToggleAutoReport = async () => {
-    if (isViewer) return;
+    if (authState.isViewer) return;
     const newValue = !autoReportUnknowns;
     setAutoReportUnknowns(newValue);
     try {
       await fetch("/api/admin/deep-research/ai-config", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ autoReportUnknowns: newValue })
+        body: JSON.stringify({ autoReportUnknowns: newValue }),
       });
     } catch (e) {
       console.error("Gagal update auto report:", e);
@@ -201,55 +399,93 @@ export default function AdminReportBahan() {
     }
   };
 
-  const groupedMismatch = mismatchReports.reduce((acc, report) => {
-    if (!acc[report.ingredientName]) acc[report.ingredientName] = [];
-    acc[report.ingredientName].push(report);
-    return acc;
-  }, {} as Record<string, MismatchReport[]>);
+  const groupedMismatch = useMemo(
+    () =>
+      mismatchReports.reduce((acc, report) => {
+        if (!acc[report.ingredientName]) acc[report.ingredientName] = [];
+        acc[report.ingredientName].push(report);
+        return acc;
+      }, {} as Record<string, MismatchReport[]>),
+    [mismatchReports]
+  );
 
   const handleQuickEdit = (ingredientName: string) => {
-    if (!canManageKamus) return; // Cegah jika tidak ada akses
+    if (!authState.canManageKamus) return;
     sessionStorage.setItem("admin_search", ingredientName);
+    sessionStorage.setItem("admin_page", "1");
     router.push("/admin/dashboard");
   };
 
   // ========================================================
-  // DEEP RESEARCH HANDLERS
+  // DEEP RESEARCH HANDLERS (Mendukung seleksi lintas halaman)
   // ========================================================
-  const toggleSelectId = (id: string) => {
-    setSelectedIds(prev => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else if (next.size < 200) next.add(id);
+  const selectedCount = Object.keys(selectedItems).length;
+
+  const toggleSelectId = (id: string, name: string) => {
+    setSelectedItems((prev) => {
+      const next = { ...prev };
+      if (id in next) {
+        delete next[id];
+      } else if (Object.keys(next).length < 200) {
+        next[id] = name;
+      }
       return next;
     });
   };
 
-  const toggleSelectAll = () => {
-    // Jika sudah ada yang dipilih, selalu bersihkan dulu
-    if (selectedIds.size > 0) {
-      setSelectedIds(new Set());
+  const toggleSelectAll = async () => {
+    if (selectedCount > 0) {
+      setSelectedItems({});
       return;
     }
 
-    // Filter: hanya yang tampil di search DAN tidak di-claim admin lain
-    const selectable = unknownReports.filter(r =>
-      r.name.toLowerCase().includes(searchQuery.toLowerCase()) &&
-      !(r.analyzedBy && r.analyzedBy !== adminName)
-    );
+    // Jika semua hasil muat di 1 halaman saat ini, tidak perlu hit API tambahan
+    if (unknownPagination.totalPages <= 1) {
+      const next: Record<string, string> = {};
+      for (const r of unknownReports) {
+        if (r.analyzedBy && r.analyzedBy !== authState.adminName) continue;
+        next[r.id] = r.name;
+        if (Object.keys(next).length >= 200) break;
+      }
+      setSelectedItems(next);
+      return;
+    }
 
-    const ids = selectable.slice(0, 200).map(r => r.id);
-    setSelectedIds(new Set(ids));
+    setIsSelectingAll(true);
+    try {
+      const params = new URLSearchParams({
+        action: "selectable",
+        sort: sortBy,
+        adminName: authState.adminName,
+        limit: "200",
+      });
+      if (trimmedSearch) {
+        params.set("search", trimmedSearch);
+      }
+
+      const res = await fetch(`/api/admin/reportbahan?${params.toString()}`, {
+        cache: "no-store",
+      });
+      if (res.ok) {
+        const json = await res.json();
+        const next: Record<string, string> = {};
+        for (const item of (json.items ?? []) as { id: string; name: string }[]) {
+          next[item.id] = item.name;
+        }
+        setSelectedItems(next);
+      }
+    } catch (error) {
+      console.error("Gagal memilih semua bahan:", error);
+    } finally {
+      setIsSelectingAll(false);
+    }
   };
 
   const handleDeepResearch = () => {
-    if (!canManageKamus || selectedIds.size === 0 || isResearching) return;
+    if (!authState.canManageKamus || selectedCount === 0 || isResearching) return;
 
-    const selectedNames = unknownReports
-      .filter(r => selectedIds.has(r.id))
-      .map(r => r.name);
+    const selectedNames = Object.values(selectedItems);
 
-    // Jika custom endpoint dipilih, gunakan isinya
     const engineToUse = { ...selectedEngine };
     if (engineToUse.provider === "byteplus" && engineToUse.model === "custom") {
       if (!customEndpoint.trim()) {
@@ -265,33 +501,50 @@ export default function AdminReportBahan() {
       engineToUse.model = customEndpoint.trim();
     }
 
-    startResearch(selectedNames, adminName, adminRole, engineToUse, useLiveSearch);
-    setSelectedIds(new Set());
+    startResearch(
+      selectedNames,
+      authState.adminName,
+      authState.adminRole,
+      engineToUse,
+      useLiveSearch
+    );
+    setSelectedItems({});
   };
 
-  const handleToggleClaim = async (id: string, type: "unknown" | "mismatch", currentClaim: string | null | undefined) => {
-    if (isViewer) return;
+  const handleToggleClaim = async (
+    id: string,
+    type: "unknown" | "mismatch",
+    currentClaim: string | null | undefined
+  ) => {
+    if (authState.isViewer) return;
 
     const action = currentClaim ? "unclaim" : "claim";
 
-    // Jika sedang di-claim orang lain, beri peringatan (tapi admin masih bisa ambil alih jika perlu)
-    if (currentClaim && currentClaim !== adminName && action === "claim") {
-      if (!window.confirm(`Bahan ini sedang dianalisis oleh ${currentClaim}. Ambil alih?`)) return;
+    if (currentClaim && currentClaim !== authState.adminName && action === "claim") {
+      if (!window.confirm(`Bahan ini sedang dianalisis oleh ${currentClaim}. Ambil alih?`))
+        return;
     }
 
     try {
       const res = await fetch("/api/admin/reportbahan", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id, type, adminName, action })
+        body: JSON.stringify({ id, type, adminName: authState.adminName, action }),
       });
 
       if (res.ok) {
-        // Update local state untuk feedback instan
         if (type === "unknown") {
-          setUnknownReports(prev => prev.map(r => r.id === id ? { ...r, analyzedBy: action === "claim" ? adminName : null } : r));
+          setUnknownReports((prev) =>
+            prev.map((r) =>
+              r.id === id ? { ...r, analyzedBy: action === "claim" ? authState.adminName : null } : r
+            )
+          );
         } else {
-          setMismatchReports(prev => prev.map(r => r.id === id ? { ...r, analyzedBy: action === "claim" ? adminName : null } : r));
+          setMismatchReports((prev) =>
+            prev.map((r) =>
+              r.id === id ? { ...r, analyzedBy: action === "claim" ? authState.adminName : null } : r
+            )
+          );
         }
       }
     } catch (error) {
@@ -299,82 +552,120 @@ export default function AdminReportBahan() {
     }
   };
 
-  const containerVariants = {
-    hidden: { opacity: 0 },
-    visible: { opacity: 1, transition: { staggerChildren: 0.1 } },
-  };
-  const itemVariants = {
-    hidden: { opacity: 0, x: -20 },
-    visible: { opacity: 1, x: 0 },
+  const handleClearSearch = () => {
+    setSearchQuery("");
+    setDebouncedSearch("");
+    setCurrentPage(1);
   };
 
-  if (accessDeniedMessage) {
+  const isSearchPending = searchQuery !== debouncedSearch;
+  const startItem =
+    unknownPagination.totalItems === 0
+      ? 0
+      : (unknownPagination.page - 1) * unknownPagination.limit + 1;
+  const endItem = Math.min(
+    unknownPagination.page * unknownPagination.limit,
+    unknownPagination.totalItems
+  );
+  const pageNumbers = getPaginationRange(
+    unknownPagination.page,
+    unknownPagination.totalPages
+  );
+
+  if (authState.status === "denied") {
     return (
-      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 dark:bg-slate-950 flex items-center justify-center">
-        <AccessDeniedModal isOpen={true} message={accessDeniedMessage} onClose={() => router.push("/admin/dashboard")} />
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center">
+        <AccessDeniedModal
+          isOpen={true}
+          message={authState.accessDeniedMessage}
+          onClose={() => router.push("/admin/dashboard")}
+        />
       </div>
     );
   }
 
   if (!isAuthorized) {
     return (
-      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 dark:bg-slate-950 flex items-center justify-center">
-        <div className="w-10 h-10 border-4 border-slate-200 dark:border-slate-800 dark:border-slate-800 border-t-blue-600 rounded-full animate-spin"></div>
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center">
+        <div className="w-10 h-10 border-4 border-slate-200 dark:border-slate-800 border-t-blue-600 rounded-full animate-spin"></div>
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 dark:bg-slate-950 p-4 md:p-8 lg:p-12 relative overflow-hidden">
-
+    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 p-4 md:p-8 lg:p-12 relative overflow-hidden">
       {/* POP-UP MODAL TINJAUAN KELUHAN */}
       <AnimatePresence>
         {selectedIngredient && (
-          <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm" onClick={() => setSelectedIngredient(null)}>
+          <div
+            className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm"
+            onClick={() => setSelectedIngredient(null)}
+          >
             <motion.div
               initial={{ opacity: 0, scale: 0.95, y: 10 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95, y: 10 }}
-              className="bg-white dark:bg-slate-900 dark:bg-slate-900 rounded-3xl p-6 md:p-8 max-w-lg w-full shadow-2xl border border-slate-100 dark:border-slate-800 dark:border-slate-800 max-h-[80vh] flex flex-col"
+              className="bg-white dark:bg-slate-900 rounded-3xl p-6 md:p-8 max-w-lg w-full shadow-2xl border border-slate-100 dark:border-slate-800 max-h-[80vh] flex flex-col"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="flex justify-between items-start mb-6 shrink-0">
                 <div>
-                  <h4 className="font-black text-xl text-slate-900 dark:text-slate-100 dark:text-slate-100 capitalize tracking-tight">{selectedIngredient}</h4>
-                  <span className="text-[10px] font-bold uppercase tracking-widest text-slate-500 dark:text-slate-400 dark:text-slate-400 mt-1 block">
+                  <h4 className="font-black text-xl text-slate-900 dark:text-slate-100 capitalize tracking-tight">
+                    {selectedIngredient}
+                  </h4>
+                  <span className="text-[10px] font-bold uppercase tracking-widest text-slate-500 dark:text-slate-400 mt-1 block">
                     {groupedMismatch[selectedIngredient]?.length || 0} Laporan Pengguna
                   </span>
                 </div>
-                <button onClick={() => setSelectedIngredient(null)} className="w-8 h-8 flex items-center justify-center bg-slate-100 dark:bg-slate-800 dark:bg-slate-800 text-slate-500 dark:text-slate-400 dark:text-slate-400 hover:bg-slate-200 rounded-full transition-colors font-bold">✕</button>
+                <button
+                  onClick={() => setSelectedIngredient(null)}
+                  className="w-8 h-8 flex items-center justify-center bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-full transition-colors font-bold"
+                >
+                  ✕
+                </button>
               </div>
 
               <div className="overflow-y-auto pr-2 space-y-3 mb-6 flex-1">
                 {groupedMismatch[selectedIngredient]?.map((report, idx) => (
-                  <div key={report.id} className="bg-rose-50/50 p-4 rounded-xl border border-rose-100 relative">
-                    <span className="absolute top-3 right-3 text-[9px] font-bold text-rose-300">#{idx + 1}</span>
-                    <p className="text-sm font-medium text-slate-700 leading-relaxed pr-6">"{report.reason}"</p>
+                  <div
+                    key={report.id}
+                    className="bg-rose-50/50 dark:bg-rose-950/20 p-4 rounded-xl border border-rose-100 dark:border-rose-900/40 relative"
+                  >
+                    <span className="absolute top-3 right-3 text-[9px] font-bold text-rose-300">
+                      #{idx + 1}
+                    </span>
+                    <p className="text-sm font-medium text-slate-700 dark:text-slate-200 leading-relaxed pr-6">
+                      &quot;{report.reason}&quot;
+                    </p>
                     <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400 mt-3 block">
-                      Dilaporkan pada: {new Date(report.createdAt).toLocaleDateString('id-ID')}
+                      Dilaporkan pada: {new Date(report.createdAt).toLocaleDateString("id-ID")}
                     </span>
                   </div>
                 ))}
               </div>
 
               {/* AKSI MODAL DENGAN PERENDERAN BERSYARAT */}
-              <div className="flex gap-3 shrink-0 pt-4 border-t border-slate-100 dark:border-slate-800 dark:border-slate-800 mt-auto">
-                {!isViewer && (
+              <div className="flex gap-3 shrink-0 pt-4 border-t border-slate-100 dark:border-slate-800 mt-auto">
+                {!authState.isViewer && (
                   <button
                     onClick={() => handleDeleteMismatchGroup(selectedIngredient)}
-                    className="flex-1 py-3 bg-white dark:bg-slate-900 dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800/50 dark:bg-slate-950 dark:hover:bg-slate-800/50 dark:bg-slate-950 text-slate-600 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-800 dark:border-slate-800 transition-colors shadow-sm active:scale-95"
+                    className="flex-1 py-3 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-800 transition-colors shadow-sm active:scale-95"
                   >
                     🗑️ Abaikan Semua
                   </button>
                 )}
 
-                {canManageKamus && (
+                {authState.canManageKamus && (
                   <button
                     onClick={() => {
-                      startResearch([selectedIngredient], adminName, adminRole, selectedEngine, useLiveSearch, true);
+                      startResearch(
+                        [selectedIngredient],
+                        authState.adminName,
+                        authState.adminRole,
+                        selectedEngine,
+                        useLiveSearch,
+                        true
+                      );
                       setSelectedIngredient(null);
                     }}
                     disabled={isResearching}
@@ -384,18 +675,17 @@ export default function AdminReportBahan() {
                   </button>
                 )}
 
-                {canManageKamus && (
+                {authState.canManageKamus && (
                   <button
                     onClick={() => handleQuickEdit(selectedIngredient)}
                     className="flex-1 py-3 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl border border-transparent transition-colors shadow-sm active:scale-95"
                   >
-                    ✍️ Cari & Edit
+                    ✍️ Cari &amp; Edit
                   </button>
                 )}
 
-                {/* Info jika tidak ada tombol yang bisa ditekan oleh Viewer */}
-                {isViewer && !canManageKamus && (
-                  <div className="flex-1 py-3 text-center text-xs font-bold text-slate-400 italic bg-slate-50 dark:bg-slate-950 dark:bg-slate-950 rounded-xl border border-slate-100 dark:border-slate-800 dark:border-slate-800">
+                {authState.isViewer && !authState.canManageKamus && (
+                  <div className="flex-1 py-3 text-center text-xs font-bold text-slate-400 italic bg-slate-50 dark:bg-slate-950 rounded-xl border border-slate-100 dark:border-slate-800">
                     Mode Pemantau: Aksi dinonaktifkan
                   </div>
                 )}
@@ -405,55 +695,76 @@ export default function AdminReportBahan() {
         )}
       </AnimatePresence>
 
-      {/* MODAL DEEP RESEARCH PROGRESS DIPINDAHKAN KE GLOBAL PROVIDER */}
-
       <div className="max-w-7xl mx-auto space-y-8 relative z-10">
-
         {/* Header Admin */}
         <AdminHeader
-          adminName={adminName}
-          adminRole={adminRole}
+          adminName={authState.adminName}
+          adminRole={authState.adminRole}
           onLogout={handleLogout}
           title="Admin Control Panel"
           subtitle="Kelola antrean pelaporan bahan untuk AI."
         />
 
         {/* Menu Navigasi (Dengan 2 Lencana Real-time) */}
-        <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.3, delay: 0.1 }} className="flex flex-nowrap overflow-x-auto gap-2 pb-2 -mx-4 px-4 md:mx-0 md:px-0 md:overflow-visible md:flex-wrap md:pb-0 custom-scrollbar">
-          <Link href="/admin/dashboard" className="shrink-0 px-5 py-2.5 font-bold text-sm rounded-lg transition-all flex items-center gap-2 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white">
+        <motion.div
+          initial={{ opacity: 0, y: -10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.3, delay: 0.1 }}
+          className="flex flex-nowrap overflow-x-auto gap-2 pb-2 -mx-4 px-4 md:mx-0 md:px-0 md:overflow-visible md:flex-wrap md:pb-0 custom-scrollbar"
+        >
+          <Link
+            href="/admin/dashboard"
+            className="shrink-0 px-5 py-2.5 font-bold text-sm rounded-lg transition-all flex items-center gap-2 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white"
+          >
             <span>📚 Kamus Bahan Utama</span>
           </Link>
 
           <div className="shrink-0 px-5 py-2.5 font-bold text-sm rounded-lg flex items-center gap-2 bg-slate-900 text-white shadow-md cursor-default">
             <span>❓ Pusat Tinjauan</span>
             <div className="flex gap-1 ml-1">
-              <span title="Laporan Sistem" className="bg-slate-700 text-white text-[10px] px-2 py-0.5 rounded-md transition-all duration-300">
-                🤖 {unknownReports.length}
+              <span
+                title="Laporan Sistem"
+                className="bg-slate-700 text-white text-[10px] px-2 py-0.5 rounded-md transition-all duration-300"
+              >
+                🤖 {stats.unknownCount}
               </span>
-              <span title="Laporan Pengguna" className="bg-rose-500 text-white text-[10px] px-2 py-0.5 rounded-md transition-all duration-300">
-                👤 {Object.keys(groupedMismatch).length}
+              <span
+                title="Laporan Pengguna"
+                className="bg-rose-500 text-white text-[10px] px-2 py-0.5 rounded-md transition-all duration-300"
+              >
+                👤 {stats.mismatchGroupCount}
               </span>
             </div>
           </div>
 
-          <Link href="/admin/products" className="shrink-0 px-5 py-2.5 font-bold text-sm rounded-lg transition-all flex items-center gap-2 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white">
+          <Link
+            href="/admin/products"
+            className="shrink-0 px-5 py-2.5 font-bold text-sm rounded-lg transition-all flex items-center gap-2 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white"
+          >
             <span>🛒 Katalog Produk</span>
           </Link>
 
-          <Link href="/admin/products/review" className="shrink-0 px-5 py-2.5 font-bold text-sm rounded-lg transition-all flex items-center gap-2 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white">
+          <Link
+            href="/admin/products/review"
+            className="shrink-0 px-5 py-2.5 font-bold text-sm rounded-lg transition-all flex items-center gap-2 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white"
+          >
             <span>⭐ Moderasi Ulasan</span>
           </Link>
 
-          {/* PERENDERAN BERSYARAT: Tombol Manajemen Banner (Hanya Admin dengan Izin / Superadmin) */}
-          {(isSuperAdmin || (adminRole === "ADMIN" && sessionStorage.getItem("adminProfile")?.includes("MANAGE_BENNER"))) && (
-            <Link href="/admin/benner" className="shrink-0 px-5 py-2.5 font-bold text-sm rounded-lg transition-all flex items-center gap-2 bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800 hover:bg-indigo-50 dark:hover:bg-indigo-950/50">
+          {authState.hasBannerPermission && (
+            <Link
+              href="/admin/benner"
+              className="shrink-0 px-5 py-2.5 font-bold text-sm rounded-lg transition-all flex items-center gap-2 bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800 hover:bg-indigo-50 dark:hover:bg-indigo-950/50"
+            >
               <span>🖼️ Kelola Banner</span>
             </Link>
           )}
 
-          {/* PERENDERAN BERSYARAT: Tombol Pusat AI */}
-          {(isSuperAdmin || adminRole === "ADMIN") && (
-            <Link href="/admin/pusat-ai" className="shrink-0 px-5 py-2.5 font-bold text-sm rounded-lg transition-all flex items-center gap-2 bg-white dark:bg-slate-900 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800 hover:bg-emerald-50 dark:hover:bg-emerald-950/50">
+          {(authState.isSuperAdmin || authState.adminRole === "ADMIN") && (
+            <Link
+              href="/admin/pusat-ai"
+              className="shrink-0 px-5 py-2.5 font-bold text-sm rounded-lg transition-all flex items-center gap-2 bg-white dark:bg-slate-900 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800 hover:bg-emerald-50 dark:hover:bg-emerald-950/50"
+            >
               <span>🧠 Pusat AI</span>
             </Link>
           )}
@@ -461,178 +772,389 @@ export default function AdminReportBahan() {
 
         {/* Konten Utama */}
         <div className="bg-white dark:bg-slate-900 min-h-[500px] p-6 md:p-8 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-700">
-          
           {/* AUTO-REPORT TOGGLE */}
-          {!isViewer && (
+          {!authState.isViewer && (
             <div className="mb-6 p-4 bg-indigo-50 dark:bg-indigo-900/20 rounded-xl border border-indigo-100 dark:border-indigo-800 flex items-center justify-between">
               <div>
-                <h4 className="text-sm font-bold text-indigo-900 dark:text-indigo-100">Otomatis Catat Bahan Asing</h4>
-                <p className="text-xs font-medium text-indigo-700 dark:text-indigo-300 mt-1">Jika diaktifkan, AI akan otomatis memasukkan bahan yang tidak dikenali ke tab "Laporan Sistem" selama proses analisis pengguna.</p>
+                <h4 className="text-sm font-bold text-indigo-900 dark:text-indigo-100">
+                  Otomatis Catat Bahan Asing
+                </h4>
+                <p className="text-xs font-medium text-indigo-700 dark:text-indigo-300 mt-1">
+                  Jika diaktifkan, AI akan otomatis memasukkan bahan yang tidak dikenali ke tab
+                  &quot;Laporan Sistem&quot; selama proses analisis pengguna.
+                </p>
               </div>
               <label className="relative inline-flex items-center cursor-pointer ml-4 shrink-0">
-                <input type="checkbox" className="sr-only peer" checked={autoReportUnknowns} onChange={handleToggleAutoReport} />
+                <input
+                  type="checkbox"
+                  className="sr-only peer"
+                  checked={autoReportUnknowns}
+                  onChange={handleToggleAutoReport}
+                />
                 <div className="w-11 h-6 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-indigo-600"></div>
               </label>
             </div>
           )}
 
-          <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-8 border-b border-slate-100 dark:border-slate-700 pb-4">
-            <div className="flex gap-4">
+          <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 mb-8 border-b border-slate-100 dark:border-slate-700 pb-4">
+            <div className="flex flex-wrap gap-4">
               <button
                 onClick={() => setActiveTab("SYSTEM")}
-                className={`pb-2 px-2 text-sm font-bold transition-all flex items-center gap-2 border-b-2 ${activeTab === "SYSTEM" ? 'border-slate-900 text-slate-900 dark:text-slate-100' : 'border-transparent text-slate-400 hover:text-slate-600'}`}
+                className={`pb-2 px-2 text-sm font-bold transition-all flex items-center gap-2 border-b-2 ${
+                  activeTab === "SYSTEM"
+                    ? "border-slate-900 dark:border-slate-100 text-slate-900 dark:text-slate-100"
+                    : "border-transparent text-slate-400 hover:text-slate-600"
+                }`}
               >
                 🤖 Laporan Sistem (Bahan Asing)
-                {unknownReports.length > 0 && <span className="bg-amber-100 text-amber-700 px-2 py-0.5 rounded-md text-[10px] transition-all">{unknownReports.length}</span>}
+                {stats.unknownCount > 0 && (
+                  <span className="bg-amber-100 text-amber-700 px-2 py-0.5 rounded-md text-[10px] transition-all">
+                    {stats.unknownCount}
+                  </span>
+                )}
               </button>
               <button
                 onClick={() => setActiveTab("USER")}
-                className={`pb-2 px-2 text-sm font-bold transition-all flex items-center gap-2 border-b-2 ${activeTab === "USER" ? 'border-slate-900 text-slate-900 dark:text-slate-100' : 'border-transparent text-slate-400 hover:text-slate-600'}`}
+                className={`pb-2 px-2 text-sm font-bold transition-all flex items-center gap-2 border-b-2 ${
+                  activeTab === "USER"
+                    ? "border-slate-900 dark:border-slate-100 text-slate-900 dark:text-slate-100"
+                    : "border-transparent text-slate-400 hover:text-slate-600"
+                }`}
               >
                 👤 Laporan Pengguna
-                {Object.keys(groupedMismatch).length > 0 && <span className="bg-rose-100 text-rose-700 px-2 py-0.5 rounded-md text-[10px] transition-all">{Object.keys(groupedMismatch).length}</span>}
+                {stats.mismatchGroupCount > 0 && (
+                  <span className="bg-rose-100 text-rose-700 px-2 py-0.5 rounded-md text-[10px] transition-all">
+                    {stats.mismatchGroupCount}
+                  </span>
+                )}
               </button>
 
-              {(isSuperAdmin || adminRole === "ADMIN") && (
+              {(authState.isSuperAdmin || authState.adminRole === "ADMIN") && (
                 <Link
                   href="/admin/reportbahan/bugreportuser"
-                  className="pb-2 px-2 text-sm font-bold text-slate-400 hover:text-slate-600 dark:text-slate-400 dark:hover:text-slate-350 transition-all flex items-center gap-2 border-b-2 border-transparent"
+                  className="pb-2 px-2 text-sm font-bold text-slate-400 hover:text-slate-600 dark:text-slate-400 dark:hover:text-slate-300 transition-all flex items-center gap-2 border-b-2 border-transparent"
                 >
                   🐛 Laporan Bug
                 </Link>
               )}
             </div>
 
-            {/* SEARCH INPUT (Tersedia untuk Kedua Tab) */}
-            <div className="relative w-full md:w-72">
-              <input
-                type="text"
-                placeholder={activeTab === "SYSTEM" ? "Cari bahan asing..." : "Cari bahan atau keluhan..."}
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-10 pr-4 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 font-medium"
-              />
-              <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400">🔍</span>
-              {searchQuery && (
-                <button
-                  onClick={() => setSearchQuery("")}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 font-bold"
+            {/* SEARCH & SORT CONTROLS */}
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 w-full lg:w-auto">
+              {activeTab === "SYSTEM" && (
+                <select
+                  aria-label="Urutkan bahan asing"
+                  value={sortBy}
+                  onChange={(e) => {
+                    setSortBy(e.target.value);
+                    setCurrentPage(1);
+                  }}
+                  className="px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
                 >
-                  ✕
-                </button>
+                  <option value="MOST_REPORTED">🔥 Paling Sering Dicari</option>
+                  <option value="NEWEST">⏳ Terbaru</option>
+                  <option value="OLDEST">🕰️ Terlama</option>
+                  <option value="A_Z">🔤 Abjad A - Z</option>
+                </select>
               )}
+
+              <div className="relative w-full sm:w-72">
+                <input
+                  type="text"
+                  placeholder={
+                    activeTab === "SYSTEM" ? "Cari bahan asing..." : "Cari bahan atau keluhan..."
+                  }
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="w-full pl-10 pr-9 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 font-medium text-slate-900 dark:text-slate-100"
+                />
+                <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400">🔍</span>
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={handleClearSearch}
+                    title="Hapus pencarian"
+                    aria-label="Hapus pencarian"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 font-bold w-5 h-5 flex items-center justify-center rounded-full hover:bg-slate-200/70 dark:hover:bg-slate-700 transition-colors"
+                  >
+                    {isSearchPending ? (
+                      <span className="w-3 h-3 border-2 border-slate-400 border-t-transparent rounded-full animate-spin" />
+                    ) : (
+                      "✕"
+                    )}
+                  </button>
+                )}
+              </div>
             </div>
           </div>
 
           {isLoading ? (
             <div className="flex flex-col items-center justify-center py-20 opacity-50">
               <div className="w-10 h-10 border-4 border-slate-200 dark:border-slate-700 border-t-slate-800 rounded-full animate-spin mb-4"></div>
-              <p className="text-slate-500 dark:text-slate-400 font-medium animate-pulse">Menarik data pelaporan...</p>
+              <p className="text-slate-500 dark:text-slate-400 font-medium animate-pulse">
+                Menarik data pelaporan...
+              </p>
             </div>
           ) : (
             <>
               {activeTab === "SYSTEM" && (
-                <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.3 }}>
-                  <p className="text-sm text-slate-500 dark:text-slate-400 font-medium mb-6">Bahan yang dimasukkan pengguna tetapi belum ada di database.</p>
+                <motion.div
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  transition={{ duration: 0.3 }}
+                >
+                  <div className="flex items-center justify-between gap-3 mb-6">
+                    <p className="text-sm text-slate-500 dark:text-slate-400 font-medium">
+                      Bahan yang dimasukkan pengguna tetapi belum ada di database.
+                    </p>
+                    {isFetching && (
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 shrink-0">
+                        <span className="w-2.5 h-2.5 border-2 border-indigo-600 dark:border-indigo-400 border-t-transparent rounded-full animate-spin"></span>
+                        Memuat...
+                      </span>
+                    )}
+                  </div>
 
                   {/* SELECTION BAR + DEEP RESEARCH BUTTON */}
-                  {unknownReports.length > 0 && canManageKamus && (
+                  {stats.unknownCount > 0 && authState.canManageKamus && (
                     <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 mb-4 p-3 bg-slate-50 dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700">
                       <div className="flex items-center gap-3">
                         <button
+                          type="button"
                           onClick={toggleSelectAll}
-                          disabled={isResearching}
-                          className="text-xs font-bold text-slate-600 hover:text-slate-900 dark:text-slate-100 dark:text-slate-100 px-3 py-1.5 bg-white dark:bg-slate-900 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 dark:border-slate-800 rounded-lg transition-all active:scale-95 disabled:opacity-50"
+                          disabled={isResearching || isSelectingAll || unknownPagination.totalItems === 0}
+                          className="text-xs font-bold text-slate-600 dark:text-slate-200 hover:text-slate-900 dark:hover:text-white px-3 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg transition-all active:scale-95 disabled:opacity-50"
                         >
-                          {selectedIds.size > 0 ? "Bersihkan Pilihan" : `Pilih Semua (max 200)`}
+                          {isSelectingAll
+                            ? "Memilih..."
+                            : selectedCount > 0
+                              ? "Bersihkan Pilihan"
+                              : "Pilih Semua (max 200)"}
                         </button>
-                        {selectedIds.size > 0 && (
-                          <span className="text-xs font-bold text-indigo-700 bg-indigo-50 px-3 py-1 rounded-lg border border-indigo-100">
-                            {selectedIds.size}/{Math.min(unknownReports.length, 200)} dipilih
+                        {selectedCount > 0 && (
+                          <span className="text-xs font-bold text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/60 px-3 py-1 rounded-lg border border-indigo-100 dark:border-indigo-800">
+                            {selectedCount}/{Math.min(unknownPagination.totalItems || stats.unknownCount, 200)} dipilih
                           </span>
                         )}
                       </div>
-                      {selectedIds.size > 0 && (
-                        <div className="flex items-center gap-2">
+                      {selectedCount > 0 && (
+                        <div className="flex flex-wrap items-center gap-2">
                           <select
-                            value={JSON.stringify({ provider: selectedEngine.provider, model: selectedEngine.model })}
+                            value={JSON.stringify({
+                              provider: selectedEngine.provider,
+                              model: selectedEngine.model,
+                            })}
                             onChange={(e) => {
                               const newEngine = JSON.parse(e.target.value);
-                              setSelectedEngine({ ...newEngine, useReasoning: selectedEngine.useReasoning });
+                              setSelectedEngine({
+                                ...newEngine,
+                                useReasoning: selectedEngine.useReasoning,
+                              });
                             }}
                             disabled={isResearching}
-                            className="px-3 py-2.5 text-xs font-bold bg-white dark:bg-slate-900 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 dark:border-slate-800 rounded-xl shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-50"
+                            className="px-3 py-2.5 text-xs font-bold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-50"
                           >
                             <optgroup label="Google Gemini">
-                              <option value={JSON.stringify({ provider: "gemini", model: "gemini-3.1-flash-lite-preview" })}>Gemini 3.1 Flash-Lite Preview</option>
-                              <option value={JSON.stringify({ provider: "gemini", model: "gemini-3.1-flash-preview" })}>Gemini 3.1 Flash Preview</option>
-                              <option value={JSON.stringify({ provider: "gemini", model: "gemini-3-flash-preview" })}>Gemini 3 Flash Preview</option>
-                              <option value={JSON.stringify({ provider: "gemini", model: "gemini-3-flash" })}>Gemini 3 Flash</option>
-                              <option value={JSON.stringify({ provider: "gemini", model: "gemini-2.5-pro" })}>Gemini 2.5 Pro</option>
-                              <option value={JSON.stringify({ provider: "gemini", model: "gemini-2.5-flash" })}>Gemini 2.5 Flash</option>
+                              <option
+                                value={JSON.stringify({
+                                  provider: "gemini",
+                                  model: "gemini-3.1-flash-lite-preview",
+                                })}
+                              >
+                                Gemini 3.1 Flash-Lite Preview
+                              </option>
+                              <option
+                                value={JSON.stringify({
+                                  provider: "gemini",
+                                  model: "gemini-3.1-flash-preview",
+                                })}
+                              >
+                                Gemini 3.1 Flash Preview
+                              </option>
+                              <option
+                                value={JSON.stringify({
+                                  provider: "gemini",
+                                  model: "gemini-3-flash-preview",
+                                })}
+                              >
+                                Gemini 3 Flash Preview
+                              </option>
+                              <option
+                                value={JSON.stringify({
+                                  provider: "gemini",
+                                  model: "gemini-3-flash",
+                                })}
+                              >
+                                Gemini 3 Flash
+                              </option>
+                              <option
+                                value={JSON.stringify({
+                                  provider: "gemini",
+                                  model: "gemini-2.5-pro",
+                                })}
+                              >
+                                Gemini 2.5 Pro
+                              </option>
+                              <option
+                                value={JSON.stringify({
+                                  provider: "gemini",
+                                  model: "gemini-2.5-flash",
+                                })}
+                              >
+                                Gemini 2.5 Flash
+                              </option>
                             </optgroup>
                             <optgroup label="Google Gemma">
-                              <option value={JSON.stringify({ provider: "gemini", model: "gemma-4-31b-it" })}>Gemma 4 31B</option>
-                              <option value={JSON.stringify({ provider: "gemini", model: "gemma-4-26b-a4b-it" })}>Gemma 4 26B MoE</option>
+                              <option
+                                value={JSON.stringify({
+                                  provider: "gemini",
+                                  model: "gemma-4-31b-it",
+                                })}
+                              >
+                                Gemma 4 31B
+                              </option>
+                              <option
+                                value={JSON.stringify({
+                                  provider: "gemini",
+                                  model: "gemma-4-26b-a4b-it",
+                                })}
+                              >
+                                Gemma 4 26B MoE
+                              </option>
                             </optgroup>
                             <optgroup label="ByteDance Ark (Endpoint Aktif)">
-                              <option value={JSON.stringify({ provider: "byteplus", model: "ep-20260505074455-nplpn" })}>DeepSeek-V3.2 (Active)</option>
-                              <option value={JSON.stringify({ provider: "byteplus", model: "ep-20260505075908-hgqh7" })}>GLM-4.7 (Active)</option>
-                              <option value={JSON.stringify({ provider: "byteplus", model: "ep-20260505075317-2sht5" })}>GPT-OSS-120B (Active)</option>
-                              <option value={JSON.stringify({ provider: "byteplus", model: "custom" })}>-- Gunakan Endpoint ID Custom --</option>
+                              <option
+                                value={JSON.stringify({
+                                  provider: "byteplus",
+                                  model: "ep-20260505074455-nplpn",
+                                })}
+                              >
+                                DeepSeek-V3.2 (Active)
+                              </option>
+                              <option
+                                value={JSON.stringify({
+                                  provider: "byteplus",
+                                  model: "ep-20260505075908-hgqh7",
+                                })}
+                              >
+                                GLM-4.7 (Active)
+                              </option>
+                              <option
+                                value={JSON.stringify({
+                                  provider: "byteplus",
+                                  model: "ep-20260505075317-2sht5",
+                                })}
+                              >
+                                GPT-OSS-120B (Active)
+                              </option>
+                              <option
+                                value={JSON.stringify({
+                                  provider: "byteplus",
+                                  model: "custom",
+                                })}
+                              >
+                                -- Gunakan Endpoint ID Custom --
+                              </option>
                             </optgroup>
                             <optgroup label="OpenRouter">
-                              <option value={JSON.stringify({ provider: "openrouter", model: "deepseek/deepseek-r1" })}>DeepSeek R1 (Free)</option>
-                              <option value={JSON.stringify({ provider: "openrouter", model: "deepseek/deepseek-v4-flash" })}>DeepSeek V4 Flash (Free)</option>
-                              <option value={JSON.stringify({ provider: "openrouter", model: "anthropic/claude-3.5-sonnet" })}>Claude 3.5 Sonnet</option>
-                              <option value={JSON.stringify({ provider: "openrouter", model: "custom" })}>-- Gunakan Model ID Custom --</option>
+                              <option
+                                value={JSON.stringify({
+                                  provider: "openrouter",
+                                  model: "deepseek/deepseek-r1",
+                                })}
+                              >
+                                DeepSeek R1 (Free)
+                              </option>
+                              <option
+                                value={JSON.stringify({
+                                  provider: "openrouter",
+                                  model: "deepseek/deepseek-v4-flash",
+                                })}
+                              >
+                                DeepSeek V4 Flash (Free)
+                              </option>
+                              <option
+                                value={JSON.stringify({
+                                  provider: "openrouter",
+                                  model: "anthropic/claude-3.5-sonnet",
+                                })}
+                              >
+                                Claude 3.5 Sonnet
+                              </option>
+                              <option
+                                value={JSON.stringify({
+                                  provider: "openrouter",
+                                  model: "custom",
+                                })}
+                              >
+                                -- Gunakan Model ID Custom --
+                              </option>
                             </optgroup>
                           </select>
 
-                          {selectedEngine.provider === "gemini" && selectedEngine.model.startsWith("gemini-2") && (
-                            <label className="flex items-center gap-2 px-3 py-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-sm cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors">
-                              <input
-                                type="checkbox"
-                                checked={useLiveSearch}
-                                onChange={(e) => setUseLiveSearch(e.target.checked)}
-                                disabled={isResearching}
-                                className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 disabled:opacity-50 cursor-pointer"
-                              />
-                              <span className="text-xs font-bold text-slate-700 dark:text-slate-300 select-none">🌍 Live Search</span>
-                            </label>
-                          )}
+                          {selectedEngine.provider === "gemini" &&
+                            selectedEngine.model.startsWith("gemini-2") && (
+                              <label className="flex items-center gap-2 px-3 py-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-sm cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors">
+                                <input
+                                  type="checkbox"
+                                  checked={useLiveSearch}
+                                  onChange={(e) => setUseLiveSearch(e.target.checked)}
+                                  disabled={isResearching}
+                                  className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 disabled:opacity-50 cursor-pointer"
+                                />
+                                <span className="text-xs font-bold text-slate-700 dark:text-slate-300 select-none">
+                                  🌍 Live Search
+                                </span>
+                              </label>
+                            )}
 
                           {selectedEngine.provider === "openrouter" && (
-                            <label className="flex items-center gap-2 px-3 py-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-sm cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors">
+                            <label className="flex items-center gap-2 px-3 py-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-sm cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors">
                               <input
                                 type="checkbox"
                                 checked={selectedEngine.useReasoning || false}
-                                onChange={(e) => setSelectedEngine({ ...selectedEngine, useReasoning: e.target.checked })}
+                                onChange={(e) =>
+                                  setSelectedEngine({
+                                    ...selectedEngine,
+                                    useReasoning: e.target.checked,
+                                  })
+                                }
                                 disabled={isResearching}
                                 className="w-4 h-4 rounded text-purple-600 focus:ring-purple-500 disabled:opacity-50 cursor-pointer"
                               />
-                              <span className="text-xs font-bold text-slate-700 dark:text-slate-300 select-none">🧠 Reasoning</span>
+                              <span className="text-xs font-bold text-slate-700 dark:text-slate-300 select-none">
+                                🧠 Reasoning
+                              </span>
                             </label>
                           )}
 
-                          {(selectedEngine.provider === "byteplus" || selectedEngine.provider === "openrouter") && selectedEngine.model === "custom" && (
-                            <input
-                              type="text"
-                              placeholder={selectedEngine.provider === "byteplus" ? "Masukkan Endpoint ID (ep-...)" : "Masukkan Model ID (e.g. meta-llama/...)"}
-                              value={customEndpoint}
-                              onChange={(e) => setCustomEndpoint(e.target.value)}
-                              className="px-3 py-2.5 text-xs font-bold bg-white dark:bg-slate-900 dark:bg-slate-900 border border-indigo-300 rounded-xl shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 w-48"
-                            />
-                          )}
+                          {(selectedEngine.provider === "byteplus" ||
+                            selectedEngine.provider === "openrouter") &&
+                            selectedEngine.model === "custom" && (
+                              <input
+                                type="text"
+                                placeholder={
+                                  selectedEngine.provider === "byteplus"
+                                    ? "Masukkan Endpoint ID (ep-...)"
+                                    : "Masukkan Model ID (e.g. meta-llama/...)"
+                                }
+                                value={customEndpoint}
+                                onChange={(e) => setCustomEndpoint(e.target.value)}
+                                className="px-3 py-2.5 text-xs font-bold bg-white dark:bg-slate-900 border border-indigo-300 rounded-xl shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 w-48"
+                              />
+                            )}
 
                           {selectedEngine.provider === "openrouter" && (
                             <button
                               onClick={async () => {
                                 try {
-                                  const res = await fetch("/api/admin/openrouter/reset-cooldown", { method: "POST" });
-                                  if (res.ok) alert("✅ Semua cooldown OpenRouter API key berhasil di-reset!");
+                                  const res = await fetch("/api/admin/openrouter/reset-cooldown", {
+                                    method: "POST",
+                                  });
+                                  if (res.ok)
+                                    alert("✅ Semua cooldown OpenRouter API key berhasil di-reset!");
                                   else alert("❌ Gagal mereset cooldown.");
-                                } catch (e) {
+                                } catch {
                                   alert("❌ Terjadi kesalahan saat mereset cooldown.");
                                 }
                               }}
@@ -654,7 +1176,7 @@ export default function AdminReportBahan() {
                                 Sedang Riset...
                               </>
                             ) : (
-                              <>🔬 Riset ({selectedIds.size})</>
+                              <>🔬 Riset ({selectedCount})</>
                             )}
                           </button>
                         </div>
@@ -662,164 +1184,344 @@ export default function AdminReportBahan() {
                     </div>
                   )}
 
-                  {unknownReports.length === 0 ? (
-                    <div className="text-center py-20 bg-slate-50 dark:bg-slate-950 dark:bg-slate-950/50 rounded-2xl border border-dashed border-slate-200 dark:border-slate-800 dark:border-slate-800">
+                  {stats.unknownCount === 0 ? (
+                    <div className="text-center py-20 bg-slate-50 dark:bg-slate-950/50 rounded-2xl border border-dashed border-slate-200 dark:border-slate-800">
                       <span className="text-4xl block mb-4 opacity-50">✨</span>
-                      <p className="text-slate-700 font-bold text-lg mb-1">Sistem Bersih!</p>
-                      <p className="text-slate-500 dark:text-slate-400 dark:text-slate-400 text-sm font-medium">Tidak ada bahan asing yang antre untuk direview.</p>
+                      <p className="text-slate-700 dark:text-slate-200 font-bold text-lg mb-1">
+                        Sistem Bersih!
+                      </p>
+                      <p className="text-slate-500 dark:text-slate-400 text-sm font-medium">
+                        Tidak ada bahan asing yang antre untuk direview.
+                      </p>
+                    </div>
+                  ) : unknownReports.length === 0 ? (
+                    <div className="text-center py-20 bg-slate-50 dark:bg-slate-950/50 rounded-2xl border border-dashed border-slate-200 dark:border-slate-800 space-y-3">
+                      <span className="text-4xl block opacity-50">🔍</span>
+                      <p className="text-slate-500 dark:text-slate-400 text-sm font-medium">
+                        Tidak ada bahan asing yang cocok dengan pencarian &quot;{trimmedSearch}&quot;.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={handleClearSearch}
+                        className="px-4 py-2 text-xs font-bold rounded-lg bg-slate-900 dark:bg-slate-700 text-white hover:bg-black dark:hover:bg-slate-600 transition-colors"
+                      >
+                        Reset Pencarian
+                      </button>
                     </div>
                   ) : (
-                    <div className="overflow-x-auto rounded-2xl border border-slate-200 dark:border-slate-800 dark:border-slate-800 shadow-sm">
-                      <table className="w-full text-left text-sm text-slate-700">
-                        <thead className="bg-slate-100 dark:bg-slate-800 dark:bg-slate-800/80 text-slate-600 font-bold border-b border-slate-200 dark:border-slate-800 dark:border-slate-800">
-                          <tr>
-                            {canManageKamus && (
-                              <th className="p-4 w-12">
-                                <input
-                                  type="checkbox"
-                                  checked={selectedIds.size > 0}
-                                  onChange={toggleSelectAll}
-                                  disabled={isResearching}
-                                  className="w-4 h-4 rounded accent-indigo-600 cursor-pointer disabled:opacity-50"
-                                />
-                              </th>
-                            )}
-                            <th className="p-4 whitespace-nowrap">Nama Bahan (INCI)</th>
-                            <th className="p-4 text-center whitespace-nowrap">Frekuensi Deteksi</th>
-                            <th className="p-4 whitespace-nowrap">Laporan Pertama</th>
-                            <th className="p-4 text-right whitespace-nowrap">Tindakan Admin</th>
-                          </tr>
-                        </thead>
-                        <motion.tbody variants={containerVariants} initial="hidden" animate="visible" className="divide-y divide-slate-100">
-                          {unknownReports
-                            .filter(r => r.name.toLowerCase().includes(searchQuery.toLowerCase()))
-                            .map((report) => {
-                              const isClaimedByMe = report.analyzedBy === adminName;
-                              const isClaimedByOther = report.analyzedBy && report.analyzedBy !== adminName;
+                    <>
+                      <div
+                        className={`overflow-x-auto rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm transition-opacity duration-200 ${
+                          isFetching ? "opacity-60 pointer-events-none" : "opacity-100"
+                        }`}
+                      >
+                        <table className="w-full text-left text-sm text-slate-700 dark:text-slate-300">
+                          <thead className="bg-slate-100 dark:bg-slate-800/80 text-slate-600 dark:text-slate-400 font-bold border-b border-slate-200 dark:border-slate-800">
+                            <tr>
+                              {authState.canManageKamus && (
+                                <th className="p-4 w-12">
+                                  <input
+                                    type="checkbox"
+                                    checked={selectedCount > 0}
+                                    onChange={toggleSelectAll}
+                                    disabled={isResearching || isSelectingAll}
+                                    className="w-4 h-4 rounded accent-indigo-600 cursor-pointer disabled:opacity-50"
+                                  />
+                                </th>
+                              )}
+                              <th className="p-4 whitespace-nowrap">Nama Bahan (INCI)</th>
+                              <th className="p-4 text-center whitespace-nowrap">Frekuensi Deteksi</th>
+                              <th className="p-4 whitespace-nowrap">Laporan Pertama</th>
+                              <th className="p-4 text-right whitespace-nowrap">Tindakan Admin</th>
+                            </tr>
+                          </thead>
+                          <motion.tbody
+                            key={`${unknownPagination.page}-${trimmedSearch}-${sortBy}`}
+                            variants={containerVariants}
+                            initial="hidden"
+                            animate="visible"
+                            className="divide-y divide-slate-100 dark:divide-slate-800 bg-white dark:bg-slate-900"
+                          >
+                            {unknownReports.map((report) => {
+                              const isClaimedByMe = report.analyzedBy === authState.adminName;
+                              const isClaimedByOther =
+                                Boolean(report.analyzedBy) &&
+                                report.analyzedBy !== authState.adminName;
+                              const isSelected = report.id in selectedItems;
 
                               return (
                                 <motion.tr
                                   variants={itemVariants}
                                   key={report.id}
-                                  className={`transition-colors group relative ${selectedIds.has(report.id) ? "bg-indigo-50/40" :
-                                    isClaimedByMe ? "bg-emerald-50 border-l-4 border-l-emerald-500" :
-                                      isClaimedByOther ? "bg-slate-100 dark:bg-slate-800 dark:bg-slate-800/50 grayscale-[0.5]" : "hover:bg-amber-50/30"
-                                    }`}
+                                  className={`transition-colors group relative ${
+                                    isSelected
+                                      ? "bg-indigo-50/40 dark:bg-indigo-950/30"
+                                      : isClaimedByMe
+                                        ? "bg-emerald-50 dark:bg-emerald-950/30 border-l-4 border-l-emerald-500"
+                                        : isClaimedByOther
+                                          ? "bg-slate-100 dark:bg-slate-800/50 grayscale-[0.5]"
+                                          : "hover:bg-amber-50/30 dark:hover:bg-slate-800/50"
+                                  }`}
                                 >
-                                  {canManageKamus && (
+                                  {authState.canManageKamus && (
                                     <td className="p-4">
                                       <input
                                         type="checkbox"
-                                        checked={selectedIds.has(report.id)}
-                                        onChange={() => toggleSelectId(report.id)}
-                                        disabled={isResearching || Boolean(report.analyzedBy && report.analyzedBy !== adminName) || (!selectedIds.has(report.id) && selectedIds.size >= 200)}
+                                        checked={isSelected}
+                                        onChange={() => toggleSelectId(report.id, report.name)}
+                                        disabled={
+                                          isResearching ||
+                                          isClaimedByOther ||
+                                          (!isSelected && selectedCount >= 200)
+                                        }
                                         className="w-4 h-4 rounded accent-indigo-600 cursor-pointer disabled:opacity-50"
                                       />
                                     </td>
                                   )}
                                   <td className="p-4">
                                     <div className="flex flex-col items-start">
-                                      <span className={`font-black lowercase text-lg ${isClaimedByOther ? "text-slate-400" : "text-amber-700"}`}>
+                                      <span
+                                        className={`font-black lowercase text-lg ${
+                                          isClaimedByOther
+                                            ? "text-slate-400"
+                                            : "text-amber-700 dark:text-amber-400"
+                                        }`}
+                                      >
                                         {report.name}
                                       </span>
                                       {report.analyzedBy && (
-                                        <span className={`text-[10px] font-black mt-1 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md w-fit shadow-sm border ${isClaimedByMe ? "bg-emerald-100 text-emerald-700 border-emerald-300" : "bg-slate-200 text-slate-600 border-slate-300"}`}>
-                                          <span className={`w-1.5 h-1.5 rounded-full ${isClaimedByMe ? "bg-emerald-500 animate-pulse" : "bg-slate-400"}`}></span>
-                                          {isClaimedByMe ? "Sedang Anda Cek" : `Di Cek: ${report.analyzedBy}`}
+                                        <span
+                                          className={`text-[10px] font-black mt-1 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md w-fit shadow-sm border ${
+                                            isClaimedByMe
+                                              ? "bg-emerald-100 text-emerald-700 border-emerald-300"
+                                              : "bg-slate-200 text-slate-600 border-slate-300"
+                                          }`}
+                                        >
+                                          <span
+                                            className={`w-1.5 h-1.5 rounded-full ${
+                                              isClaimedByMe
+                                                ? "bg-emerald-500 animate-pulse"
+                                                : "bg-slate-400"
+                                            }`}
+                                          ></span>
+                                          {isClaimedByMe
+                                            ? "Sedang Anda Cek"
+                                            : `Di Cek: ${report.analyzedBy}`}
                                         </span>
                                       )}
                                     </div>
                                   </td>
                                   <td className="p-4 text-center">
-                                    <span className="inline-block bg-amber-100 text-amber-800 px-3 py-1 rounded-full font-black text-xs border border-amber-200 shadow-sm">{report.reportCount}x Dicari</span>
+                                    <span className="inline-block bg-amber-100 text-amber-800 px-3 py-1 rounded-full font-black text-xs border border-amber-200 shadow-sm">
+                                      {report.reportCount}x Dicari
+                                    </span>
                                   </td>
-                                  <td className="p-4 text-slate-500 dark:text-slate-400 dark:text-slate-400 font-medium text-xs">{new Date(report.createdAt).toLocaleDateString('id-ID')}</td>
+                                  <td className="p-4 text-slate-500 dark:text-slate-400 font-medium text-xs">
+                                    {new Date(report.createdAt).toLocaleDateString("id-ID")}
+                                  </td>
                                   <td className="p-4 text-right">
                                     <div className="flex items-center justify-end gap-3 opacity-80 group-hover:opacity-100 transition-opacity">
-
-                                      {/* CLAIM BUTTON */}
-                                      {!isViewer && (
+                                      {!authState.isViewer && (
                                         <button
-                                          onClick={() => handleToggleClaim(report.id, "unknown", report.analyzedBy)}
-                                          disabled={Boolean(report.analyzedBy && report.analyzedBy !== adminName)}
-                                          className={`text-[10px] font-bold px-3 py-1.5 rounded-lg border transition-all ${isClaimedByMe
-                                            ? "bg-emerald-600 text-white border-emerald-700 shadow-sm hover:bg-emerald-700"
-                                            : "bg-white dark:bg-slate-900 dark:bg-slate-900 text-slate-600 border-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/50 dark:bg-slate-950 dark:hover:bg-slate-800/50 dark:bg-slate-950 shadow-sm"
-                                            } disabled:opacity-30`}
-                                          title={isClaimedByMe ? "Selesai Pengecekan" : "Tandai Sedang Anda Cek"}
+                                          onClick={() =>
+                                            handleToggleClaim(
+                                              report.id,
+                                              "unknown",
+                                              report.analyzedBy
+                                            )
+                                          }
+                                          disabled={isClaimedByOther}
+                                          className={`text-[10px] font-bold px-3 py-1.5 rounded-lg border transition-all ${
+                                            isClaimedByMe
+                                              ? "bg-emerald-600 text-white border-emerald-700 shadow-sm hover:bg-emerald-700"
+                                              : "bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 shadow-sm"
+                                          } disabled:opacity-30`}
+                                          title={
+                                            isClaimedByMe
+                                              ? "Selesai Pengecekan"
+                                              : "Tandai Sedang Anda Cek"
+                                          }
                                         >
                                           {isClaimedByMe ? "✓ Selesai" : "⏳ Cek Bahan"}
                                         </button>
                                       )}
 
-                                      {/* PERENDERAN BERSYARAT: Tombol Abaikan/Hapus */}
-                                      {!isViewer ? (
-                                        <button onClick={() => handleDeleteUnknown(report.id, report.name)} className="text-slate-400 hover:text-red-600 font-bold text-xs px-2 py-1">🗑️ Abaikan</button>
+                                      {!authState.isViewer ? (
+                                        <button
+                                          onClick={() =>
+                                            handleDeleteUnknown(report.id, report.name)
+                                          }
+                                          className="text-slate-400 hover:text-red-600 font-bold text-xs px-2 py-1"
+                                        >
+                                          🗑️ Abaikan
+                                        </button>
                                       ) : (
-                                        <span className="text-[10px] font-bold text-slate-400 italic mr-2">Hanya Pantau</span>
+                                        <span className="text-[10px] font-bold text-slate-400 italic mr-2">
+                                          Hanya Pantau
+                                        </span>
                                       )}
 
-                                      {/* PERENDERAN BERSYARAT: Tombol Buat Kamus (Hanya jika punya izin Kamus) */}
-                                      {canManageKamus && (
-                                        <Link href={`/admin/dashboard/create?name=${encodeURIComponent(report.name)}`} className="bg-black text-white px-4 py-2 rounded-xl text-xs font-bold hover:bg-slate-800 shadow-sm active:scale-95 flex items-center gap-1.5">
+                                      {authState.canManageKamus && (
+                                        <Link
+                                          href={`/admin/dashboard/create?name=${encodeURIComponent(report.name)}`}
+                                          className="bg-black text-white px-4 py-2 rounded-xl text-xs font-bold hover:bg-slate-800 shadow-sm active:scale-95 flex items-center gap-1.5"
+                                        >
                                           <span>✨</span> Buat
                                         </Link>
                                       )}
-
                                     </div>
                                   </td>
                                 </motion.tr>
                               );
                             })}
-                        </motion.tbody>
-                      </table>
-                    </div>
+                          </motion.tbody>
+                        </table>
+                      </div>
+
+                      {/* KONTROL PAGINASI TABEL BAHAN ASING */}
+                      <div className="mt-6 flex flex-col sm:flex-row items-center justify-between gap-4 pt-4 border-t border-slate-200 dark:border-slate-800">
+                        <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                          Menampilkan{" "}
+                          <span className="font-bold text-slate-800 dark:text-slate-200">
+                            {startItem}–{endItem}
+                          </span>{" "}
+                          dari{" "}
+                          <span className="font-bold text-slate-800 dark:text-slate-200">
+                            {unknownPagination.totalItems}
+                          </span>{" "}
+                          bahan asing{" "}
+                          <span className="text-slate-400 dark:text-slate-500">
+                            (Halaman {unknownPagination.page} / {unknownPagination.totalPages})
+                          </span>
+                        </p>
+
+                        {unknownPagination.totalPages > 1 && (
+                          <div className="flex flex-wrap items-center justify-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={unknownPagination.page <= 1 || isFetching}
+                              onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                              className="px-3 py-1.5 rounded-lg text-xs font-bold border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                            >
+                              ‹ Sebelumnya
+                            </button>
+
+                            {pageNumbers.map((entry, idx) =>
+                              entry === "ellipsis" ? (
+                                <span
+                                  key={`ellipsis-${idx}`}
+                                  className="px-2 py-1.5 text-xs font-bold text-slate-400 dark:text-slate-500 select-none"
+                                >
+                                  ...
+                                </span>
+                              ) : (
+                                <button
+                                  key={entry}
+                                  type="button"
+                                  disabled={isFetching}
+                                  onClick={() => setCurrentPage(entry)}
+                                  aria-current={
+                                    entry === unknownPagination.page ? "page" : undefined
+                                  }
+                                  className={`min-w-[34px] px-2.5 py-1.5 rounded-lg text-xs font-bold border transition-colors ${
+                                    entry === unknownPagination.page
+                                      ? "bg-slate-900 dark:bg-indigo-600 text-white border-slate-900 dark:border-indigo-600 shadow-sm"
+                                      : "bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700"
+                                  } disabled:cursor-not-allowed`}
+                                >
+                                  {entry}
+                                </button>
+                              )
+                            )}
+
+                            <button
+                              type="button"
+                              disabled={
+                                unknownPagination.page >= unknownPagination.totalPages || isFetching
+                              }
+                              onClick={() =>
+                                setCurrentPage((p) =>
+                                  Math.min(unknownPagination.totalPages, p + 1)
+                                )
+                              }
+                              className="px-3 py-1.5 rounded-lg text-xs font-bold border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                            >
+                              Berikutnya ›
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </>
                   )}
                 </motion.div>
               )}
 
               {activeTab === "USER" && (
-                <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.3 }}>
-                  <p className="text-sm text-slate-500 dark:text-slate-400 dark:text-slate-400 mb-6 font-medium">Bahan terdaftar yang dilaporkan memiliki ketidaksesuaian fungsi atau manfaat oleh pengguna.</p>
+                <motion.div
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  transition={{ duration: 0.3 }}
+                >
+                  <p className="text-sm text-slate-500 dark:text-slate-400 mb-6 font-medium">
+                    Bahan terdaftar yang dilaporkan memiliki ketidaksesuaian fungsi atau manfaat
+                    oleh pengguna.
+                  </p>
 
                   {Object.keys(groupedMismatch).length === 0 ? (
-                    <div className="text-center py-20 bg-slate-50 dark:bg-slate-950 dark:bg-slate-950/50 rounded-2xl border border-dashed border-slate-200 dark:border-slate-800 dark:border-slate-800">
+                    <div className="text-center py-20 bg-slate-50 dark:bg-slate-950/50 rounded-2xl border border-dashed border-slate-200 dark:border-slate-800">
                       <span className="text-4xl block mb-4 opacity-50">🎉</span>
-                      <p className="text-slate-700 font-bold text-lg mb-1">Pengguna Puas!</p>
-                      <p className="text-slate-500 dark:text-slate-400 dark:text-slate-400 text-sm font-medium">Tidak ada keluhan ketidaksesuaian data saat ini.</p>
+                      <p className="text-slate-700 dark:text-slate-200 font-bold text-lg mb-1">
+                        Pengguna Puas!
+                      </p>
+                      <p className="text-slate-500 dark:text-slate-400 text-sm font-medium">
+                        Tidak ada keluhan ketidaksesuaian data saat ini.
+                      </p>
                     </div>
                   ) : (
-                    <div className="overflow-x-auto rounded-2xl border border-slate-200 dark:border-slate-800 dark:border-slate-800 shadow-sm">
-                      <table className="w-full text-left text-sm text-slate-700">
-                        <thead className="bg-slate-100 dark:bg-slate-800 dark:bg-slate-800/80 text-slate-600 font-bold border-b border-slate-200 dark:border-slate-800 dark:border-slate-800">
+                    <div className="overflow-x-auto rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm">
+                      <table className="w-full text-left text-sm text-slate-700 dark:text-slate-300">
+                        <thead className="bg-slate-100 dark:bg-slate-800/80 text-slate-600 dark:text-slate-400 font-bold border-b border-slate-200 dark:border-slate-800">
                           <tr>
                             <th className="p-4 whitespace-nowrap">Nama Bahan (INCI)</th>
                             <th className="p-4 text-center whitespace-nowrap">Total Keluhan</th>
                             <th className="p-4 whitespace-nowrap text-right">Tindakan Admin</th>
                           </tr>
                         </thead>
-                        <motion.tbody variants={containerVariants} initial="hidden" animate="visible" className="divide-y divide-slate-100">
+                        <motion.tbody
+                          variants={containerVariants}
+                          initial="hidden"
+                          animate="visible"
+                          className="divide-y divide-slate-100 dark:divide-slate-800 bg-white dark:bg-slate-900"
+                        >
                           {Object.entries(groupedMismatch)
                             .filter(([ingredientName, reports]) => {
-                              const sq = searchQuery.toLowerCase();
+                              if (!trimmedSearch) return true;
+                              const sq = trimmedSearch.toLowerCase();
                               if (ingredientName.toLowerCase().includes(sq)) return true;
 
-                              // Check if search matches any alias of this ingredient
-                              const ingredient = ingredients.find(i => i.name.toLowerCase() === ingredientName.toLowerCase());
-                              if (ingredient && ingredient.aliases && ingredient.aliases.toLowerCase().includes(sq)) return true;
+                              const aliases = mismatchAliases[ingredientName.toLowerCase()];
+                              if (aliases && aliases.toLowerCase().includes(sq)) return true;
 
-                              return reports.some(r => r.reason.toLowerCase().includes(sq));
+                              return reports.some((r) => r.reason.toLowerCase().includes(sq));
                             })
                             .map(([ingredientName, reports]) => (
-                              <motion.tr variants={itemVariants} key={ingredientName} className="hover:bg-rose-50/30 transition-colors group">
-                                <td className="p-4 font-black text-rose-700 capitalize">{ingredientName}</td>
+                              <motion.tr
+                                variants={itemVariants}
+                                key={ingredientName}
+                                className="hover:bg-rose-50/30 dark:hover:bg-rose-950/20 transition-colors group"
+                              >
+                                <td className="p-4 font-black text-rose-700 dark:text-rose-400 capitalize">
+                                  {ingredientName}
+                                </td>
                                 <td className="p-4 text-center">
-                                  <span className="inline-block bg-rose-100 text-rose-800 px-3 py-1 rounded-full font-black text-xs border border-rose-200 shadow-sm">{reports.length} Keluhan</span>
+                                  <span className="inline-block bg-rose-100 text-rose-800 px-3 py-1 rounded-full font-black text-xs border border-rose-200 shadow-sm">
+                                    {reports.length} Keluhan
+                                  </span>
                                 </td>
                                 <td className="p-4 text-right">
                                   <button
                                     onClick={() => setSelectedIngredient(ingredientName)}
-                                    className="bg-white dark:bg-slate-900 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 dark:border-slate-800 text-slate-700 px-4 py-2 rounded-xl text-xs font-bold hover:bg-slate-50 dark:hover:bg-slate-800/50 dark:bg-slate-950 dark:hover:bg-slate-800/50 dark:bg-slate-950 shadow-sm active:scale-95 flex items-center justify-center gap-1.5 ml-auto"
+                                    className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 px-4 py-2 rounded-xl text-xs font-bold hover:bg-slate-50 dark:hover:bg-slate-800 shadow-sm active:scale-95 flex items-center justify-center gap-1.5 ml-auto"
                                   >
                                     <span>🔍</span> Tinjau Keluhan
                                   </button>
