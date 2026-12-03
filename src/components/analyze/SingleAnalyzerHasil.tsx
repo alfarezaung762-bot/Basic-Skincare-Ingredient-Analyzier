@@ -371,7 +371,7 @@ export default function SingleAnalyzerHasil({
             <button
               type="button"
               onClick={onGoToAiSummary}
-              className="flex items-center gap-2 px-5 py-3 bg-gradient-to-r from-indigo-500/10 via-purple-500/10 to-indigo-500/5 hover:from-indigo-500/20 hover:via-purple-500/20 text-indigo-700 dark:text-indigo-300 rounded-2xl border border-indigo-200/50 dark:border-indigo-800/50 hover:border-indigo-300 transition-all font-bold text-xs shadow-sm active:scale-95"
+              className="flex items-center gap-2 px-5 py-3 bg-gradient-to-r from-indigo-500/10 via-purple-500/10 to-indigo-500/5 hover:from-indigo-500/20 hover:via-purple-500/20 text-indigo-700 dark:text-indigo-300 rounded-2xl border border-indigo-200/50 dark:border-indigo-800/50 hover:border-indigo-300 dark:hover:border-indigo-600 transition-all font-bold text-xs shadow-sm active:scale-95"
               title="Klik untuk langsung menggulir ke bawah dan melihat Rangkuman Analisis AI Hybrid selengkapnya"
             >
               <span>🔬</span> Baca Rangkuman Analisis AI Selengkapnya <span className="animate-bounce inline-block">↓</span>

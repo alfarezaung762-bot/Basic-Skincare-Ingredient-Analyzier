@@ -228,7 +228,7 @@ export default function SingleAnalyzerHasil2({
       const matchedIng = termMap.get(part.toLowerCase());
       if (matchedIng) {
         // Tentukan style box badge persis seperti Bahan Terdeteksi Sistem (perhatikan urutan prioritas)
-        let style = "bg-white text-slate-600 border-slate-200 hover:bg-slate-100 hover:border-slate-300 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700 dark:hover:bg-slate-750";
+        let style = "bg-white text-slate-600 border-slate-200 hover:bg-slate-100 hover:border-slate-300 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700 dark:hover:bg-slate-700";
         if (matchedIng.type === "TOXIC") {
           style = "bg-rose-100 text-rose-800 border-rose-200 hover:bg-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800 dark:hover:bg-rose-900/40";
         } else if (matchedIng.type === "HARSH") {
@@ -342,37 +342,37 @@ export default function SingleAnalyzerHasil2({
 
       {/* POP-UP MODAL UNTUK DETAIL BAHAN TERDETEKSI */}
       {activeIngredient && (
-        <div className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/40 backdrop-blur-sm" onClick={closeModal}>
+        <div className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/40 dark:bg-slate-950/70 backdrop-blur-sm" onClick={closeModal}>
           <motion.div
             initial={{ opacity: 0, scale: 0.95, y: 20 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
-            className="bg-white rounded-[2rem] sm:rounded-[2rem] p-5 sm:p-6 max-w-sm w-full shadow-2xl modal-bottom-sheet"
+            className="bg-white dark:bg-slate-900 rounded-[2rem] sm:rounded-[2rem] p-5 sm:p-6 max-w-sm w-full shadow-2xl border border-slate-100 dark:border-slate-800 modal-bottom-sheet"
             onClick={(e) => e.stopPropagation()} // Mencegah klik di dalam modal menutup modal
           >
             <div className="flex justify-between items-start mb-4">
               <div>
-                <h4 className="font-black text-lg text-slate-900 capitalize">{activeIngredient.name}</h4>
+                <h4 className="font-black text-lg text-slate-900 dark:text-slate-100 capitalize">{activeIngredient.name}</h4>
                 {activeIngredient.aliases && (
-                  <p className="text-xs font-medium text-slate-500 mt-1 leading-tight max-w-[200px] break-words">
+                  <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mt-1 leading-tight max-w-[200px] break-words">
                     Sinonim: {activeIngredient.aliases.split(/[,;]/).map(a => a.trim()).join(', ')}
                   </p>
                 )}
-                <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 bg-slate-100 text-slate-600 rounded-md border border-slate-200 mt-1 inline-block">
+                <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 rounded-md border border-slate-200 dark:border-slate-700 mt-1 inline-block">
                   {activeIngredient.functionalCategory.replace(/_/g, ' ')}
                 </span>
               </div>
-              <button onClick={closeModal} className="w-8 h-8 flex items-center justify-center bg-slate-100 text-slate-500 hover:bg-slate-200 rounded-full transition-colors font-bold">
+              <button onClick={closeModal} className="w-8 h-8 flex items-center justify-center bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-full transition-colors font-bold">
                 ✕
               </button>
             </div>
 
-            <p className="text-sm font-medium text-slate-600 leading-relaxed mb-4">
+            <p className="text-sm font-medium text-slate-600 dark:text-slate-300 leading-relaxed mb-4">
               {activeIngredient.benefits || "Penjelasan belum tersedia untuk bahan ini."}
             </p>
 
             {/* TAMBAHAN BARU: TEXTAREA KELUHAN */}
-            <div className="mb-6 bg-slate-50 p-3 rounded-xl border border-slate-100">
-              <label htmlFor="reportReason" className="block text-[10px] font-bold text-slate-900 uppercase tracking-widest mb-2">
+            <div className="mb-6 bg-slate-50 dark:bg-slate-800/60 p-3 rounded-xl border border-slate-100 dark:border-slate-700">
+              <label htmlFor="reportReason" className="block text-[10px] font-bold text-slate-900 dark:text-slate-200 uppercase tracking-widest mb-2">
                 Detail Ketidaksesuaian <span className="text-rose-500">*</span>
               </label>
               <textarea
@@ -381,14 +381,14 @@ export default function SingleAnalyzerHasil2({
                 placeholder="Contoh: Bahan ini seharusnya tidak aman untuk ibu hamil..."
                 value={reportReason}
                 onChange={(e) => setReportReason(e.target.value)}
-                className="w-full px-3 py-2 rounded-lg border border-slate-200 outline-none text-sm font-medium focus:ring-2 focus:ring-rose-400 bg-white resize-none transition-all text-slate-900 placeholder-slate-400"
+                className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 outline-none text-sm font-medium focus:ring-2 focus:ring-rose-400 bg-white dark:bg-slate-900 resize-none transition-all text-slate-900 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500"
               />
             </div>
 
             <button
               onClick={() => handleReportMismatch(activeIngredient.name)}
               disabled={isReporting || !reportReason.trim()}
-              className="w-full py-3 bg-rose-50 hover:bg-rose-100 text-rose-600 text-xs font-bold rounded-xl border border-rose-200 transition-colors flex items-center justify-center gap-2 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
+              className="w-full py-3 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/50 text-rose-600 dark:text-rose-300 text-xs font-bold rounded-xl border border-rose-200 dark:border-rose-800 transition-colors flex items-center justify-center gap-2 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {isReporting ? "Mengirim Laporan..." : "Laporkan Ketidaksesuaian Data 🚩"}
             </button>
@@ -407,13 +407,13 @@ export default function SingleAnalyzerHasil2({
               className="bg-white dark:bg-slate-900 max-w-md w-full rounded-3xl p-5 sm:p-6 shadow-2xl border border-slate-200 dark:border-slate-800 space-y-4 modal-bottom-sheet"
               onClick={(e) => e.stopPropagation()}
             >
-              <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-850 pb-3.5">
-                <h4 className="font-black text-sm text-indigo-750 dark:text-indigo-400 uppercase tracking-wider flex items-center gap-2">
+              <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3.5">
+                <h4 className="font-black text-sm text-indigo-700 dark:text-indigo-400 uppercase tracking-wider flex items-center gap-2">
                   <span>🛡️</span> Detail Netralisasi Risiko
                 </h4>
                 <button
                   onClick={() => setActiveMitigationDetail(null)}
-                  className="w-8 h-8 flex items-center justify-center bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-750 text-slate-500 hover:text-slate-750 dark:text-slate-400 dark:hover:text-slate-200 rounded-full transition-colors font-bold"
+                  className="w-8 h-8 flex items-center justify-center bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 rounded-full transition-colors font-bold"
                 >
                   ✕
                 </button>
@@ -438,15 +438,15 @@ export default function SingleAnalyzerHasil2({
 
                 <div>
                   <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider block">Penjelasan Mekanisme Kerja</span>
-                  <p className="text-xs font-semibold text-slate-650 dark:text-slate-300 leading-relaxed mt-1.5 bg-slate-50 dark:bg-slate-950 p-4 rounded-2xl border border-slate-100 dark:border-slate-900">
+                  <p className="text-xs font-semibold text-slate-600 dark:text-slate-300 leading-relaxed mt-1.5 bg-slate-50 dark:bg-slate-950 p-4 rounded-2xl border border-slate-100 dark:border-slate-800">
                     {activeMitigationDetail.reasoning || "Tidak ada penjelasan terperinci tersedia."}
                   </p>
                 </div>
 
                 {activeMitigationDetail.scientificBasis && (
-                  <div className="bg-indigo-50/20 dark:bg-indigo-950/20 p-4 rounded-2xl border border-indigo-100/10 dark:border-indigo-900/10">
-                    <span className="text-[9px] font-black text-indigo-550 dark:text-indigo-400 uppercase tracking-wider block mb-1">Referensi & Dasar Ilmiah</span>
-                    <p className="text-[10px] font-bold text-indigo-650 dark:text-indigo-300 leading-relaxed italic">
+                  <div className="bg-indigo-50/40 dark:bg-indigo-950/30 p-4 rounded-2xl border border-indigo-100 dark:border-indigo-900/40">
+                    <span className="text-[9px] font-black text-indigo-600 dark:text-indigo-400 uppercase tracking-wider block mb-1">Referensi & Dasar Ilmiah</span>
+                    <p className="text-[10px] font-bold text-indigo-700 dark:text-indigo-300 leading-relaxed italic">
                       {activeMitigationDetail.scientificBasis}
                     </p>
                   </div>
@@ -455,7 +455,7 @@ export default function SingleAnalyzerHasil2({
 
               <button
                 onClick={() => setActiveMitigationDetail(null)}
-                className="w-full py-3 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-750 text-slate-700 dark:text-slate-355 font-bold text-xs rounded-2xl transition-colors"
+                className="w-full py-3 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold text-xs rounded-2xl transition-colors"
               >
                 Tutup
               </button>
@@ -518,8 +518,8 @@ export default function SingleAnalyzerHasil2({
                 
                 <div className="space-y-3 relative z-10 w-full flex-1">
                   {result.engineResult.secondaryProductFocuses.map((focus, idx) => (
-                    <div key={idx} className="bg-white dark:bg-slate-750 p-3 rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm flex flex-col items-start">
-                      <span className="bg-blue-50 dark:bg-blue-950 text-blue-750 dark:text-blue-300 text-[10px] font-black px-2 py-0.5 rounded-md border border-blue-100 dark:border-blue-900/50">
+                    <div key={idx} className="bg-white dark:bg-slate-900/80 p-3 rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm flex flex-col items-start">
+                      <span className="bg-blue-50 dark:bg-blue-950 text-blue-700 dark:text-blue-300 text-[10px] font-black px-2 py-0.5 rounded-md border border-blue-100 dark:border-blue-900/50">
                         {focus}
                       </span>
                       <div className="mt-2 flex flex-wrap gap-1 w-full">
@@ -534,7 +534,7 @@ export default function SingleAnalyzerHasil2({
                               className={`text-[9px] font-semibold px-2 py-0.5 rounded-md border flex items-center gap-0.5 transition-all ${
                                 isKey
                                   ? "bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800/60 shadow-sm animate-pulse"
-                                  : "bg-slate-50 dark:bg-slate-800 text-slate-400 dark:text-slate-500 border-slate-100 dark:border-slate-700"
+                                  : "bg-slate-50 dark:bg-slate-800 text-slate-500 dark:text-slate-300 border-slate-100 dark:border-slate-700"
                               }`}
                             >
                               {isKey && <span className="text-amber-500">✨</span>}
@@ -584,11 +584,11 @@ export default function SingleAnalyzerHasil2({
 
           <div className="flex flex-wrap gap-2.5">
             {sortedDetectedIngredients.map((ing, idx) => {
-              let style = "bg-white text-slate-600 border-slate-200 hover:border-slate-300 hover:bg-slate-100";
-              if (ing.isKeyActive) style = "bg-emerald-100 text-emerald-800 border-emerald-200 hover:bg-emerald-200";
-              if (ing.type === "TOXIC") style = "bg-rose-100 text-rose-800 border-rose-200 hover:bg-rose-200";
-              if (ing.type === "HARSH") style = "bg-orange-100 text-orange-800 border-orange-200 hover:bg-orange-200";
-              if (ing.type === "BUFFER") style = "bg-blue-100 text-blue-800 border-blue-200 hover:bg-blue-200";
+              let style = "bg-white text-slate-600 border-slate-200 hover:border-slate-300 hover:bg-slate-100 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700 dark:hover:bg-slate-700 dark:hover:border-slate-600";
+              if (ing.isKeyActive) style = "bg-emerald-100 text-emerald-800 border-emerald-200 hover:bg-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800 dark:hover:bg-emerald-900/50";
+              if (ing.type === "TOXIC") style = "bg-rose-100 text-rose-800 border-rose-200 hover:bg-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800 dark:hover:bg-rose-900/50";
+              if (ing.type === "HARSH") style = "bg-orange-100 text-orange-800 border-orange-200 hover:bg-orange-200 dark:bg-orange-950/50 dark:text-orange-300 dark:border-orange-800 dark:hover:bg-orange-900/50";
+              if (ing.type === "BUFFER") style = "bg-blue-100 text-blue-800 border-blue-200 hover:bg-blue-200 dark:bg-blue-950/50 dark:text-blue-300 dark:border-blue-800 dark:hover:bg-blue-900/50";
 
               return (
                 <button
@@ -603,13 +603,13 @@ export default function SingleAnalyzerHasil2({
           </div>
 
           {/* Legenda Keterangan Warna — tepat di bawah badge bahan */}
-          <div className="mt-5 pt-4 border-t border-slate-200 flex flex-wrap gap-4 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+          <div className="mt-5 pt-4 border-t border-slate-200 dark:border-slate-700 flex flex-wrap gap-4 text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
             <div className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-emerald-400"></span> Bintang Utama</div>
             <div className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-rose-400"></span> Berbahaya</div>
             <div className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-orange-400"></span> Keras / Aktif</div>
             <div className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-blue-400"></span> Penenang</div>
-            <div className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-white border border-slate-300"></span> Standar</div>
-            <div className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-slate-100 border border-slate-300 border-dashed"></span> Tidak Dikenali</div>
+            <div className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-white dark:bg-slate-700 border border-slate-300 dark:border-slate-500"></span> Standar</div>
+            <div className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-600 border-dashed"></span> Tidak Dikenali</div>
           </div>
 
           {/* DROPDOWN BAHAN KOMEDOGENIK — di atas bahan asing */}
@@ -623,28 +623,28 @@ export default function SingleAnalyzerHasil2({
               5: "Sangat Tinggi — Hampir pasti menyumbat pori",
             };
             const getComedoColor = (r: number) => {
-              if (r >= 4) return "bg-rose-100 text-rose-800 border-rose-300";
-              if (r === 3) return "bg-amber-100 text-amber-800 border-amber-300";
-              return "bg-violet-100 text-violet-800 border-violet-300";
+              if (r >= 4) return "bg-rose-100 text-rose-800 border-rose-300 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800";
+              if (r === 3) return "bg-amber-100 text-amber-800 border-amber-300 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800";
+              return "bg-violet-100 text-violet-800 border-violet-300 dark:bg-violet-950/50 dark:text-violet-300 dark:border-violet-800";
             };
             if (comedoIngredients.length === 0) return null;
             return (
-              <div className="mt-4 border-t border-slate-200 pt-5">
+              <div className="mt-4 border-t border-slate-200 dark:border-slate-700 pt-5">
                 <button
                   onClick={() => setShowComedogenicIngredients(!showComedogenicIngredients)}
-                  className="flex items-center gap-2 px-4 py-2.5 bg-white border border-violet-300 rounded-xl shadow-sm text-violet-800 text-sm font-bold hover:bg-violet-50 transition-colors w-full sm:w-auto"
+                  className="flex items-center gap-2 px-4 py-2.5 bg-white dark:bg-slate-800 border border-violet-300 dark:border-violet-700/70 rounded-xl shadow-sm text-violet-800 dark:text-violet-300 text-sm font-bold hover:bg-violet-50 dark:hover:bg-violet-950/40 transition-colors w-full sm:w-auto"
                 >
                   <span className="text-base">🧴</span>
                   <span>Potensi Komedogenik ({comedoIngredients.length})</span>
-                  <span className="ml-auto sm:ml-2 text-violet-500">{showComedogenicIngredients ? '▲' : '▼'}</span>
+                  <span className="ml-auto sm:ml-2 text-violet-500 dark:text-violet-400">{showComedogenicIngredients ? '▲' : '▼'}</span>
                 </button>
 
                 {showComedogenicIngredients && (
-                  <div className="mt-4 p-5 bg-white rounded-2xl border border-violet-200 shadow-sm animate-in slide-in-from-top-2">
-                    <div className="bg-violet-50/50 p-4 rounded-xl text-sm text-violet-900 font-medium leading-relaxed mb-5 border border-violet-100 flex gap-4 items-start">
+                  <div className="mt-4 p-5 bg-white dark:bg-slate-800/80 rounded-2xl border border-violet-200 dark:border-violet-800/60 shadow-sm animate-in slide-in-from-top-2">
+                    <div className="bg-violet-50/50 dark:bg-violet-950/30 p-4 rounded-xl text-sm text-violet-900 dark:text-violet-200 font-medium leading-relaxed mb-5 border border-violet-100 dark:border-violet-800/50 flex gap-4 items-start">
                       <span className="text-2xl">🧴</span>
                       <div>
-                        <p className="font-bold mb-1 text-violet-800">Rating Komedogenik</p>
+                        <p className="font-bold mb-1 text-violet-800 dark:text-violet-300">Rating Komedogenik</p>
                         <p>Menunjukkan potensi bahan menyumbat pori-pori pada skala 1-5. Hover ikon ℹ️ untuk detail keterangan.</p>
                       </div>
                     </div>
@@ -657,9 +657,9 @@ export default function SingleAnalyzerHasil2({
                             <span className="text-[10px] font-black">{ing.comedogenicRating}/5</span>
                             <div className="group relative">
                               <span className="cursor-help text-[10px] opacity-60">ℹ️</span>
-                              <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-48 p-2.5 bg-slate-800 text-white text-[10px] font-medium rounded-lg shadow-xl opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all z-30 leading-relaxed pointer-events-none">
+                              <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-48 p-2.5 bg-slate-800 dark:bg-slate-950 text-white text-[10px] font-medium rounded-lg shadow-xl border border-slate-700 opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all z-30 leading-relaxed pointer-events-none">
                                 {comedoLabels[ing.comedogenicRating] || "Data tidak tersedia"}
-                                <div className="absolute top-full left-1/2 -translate-x-1/2 border-[4px] border-transparent border-t-slate-800"></div>
+                                <div className="absolute top-full left-1/2 -translate-x-1/2 border-[4px] border-transparent border-t-slate-800 dark:border-t-slate-950"></div>
                               </div>
                             </div>
                           </div>
@@ -673,43 +673,43 @@ export default function SingleAnalyzerHasil2({
 
           {/* INTEGRASI BAHAN ASING SEBAGAI DROPDOWN NOTIFIKASI — di bawah komedogenik */}
           {result.engineResult.unknownIngredients.length > 0 && (
-            <div className="mt-4 border-t border-slate-200 pt-5">
+            <div className="mt-4 border-t border-slate-200 dark:border-slate-700 pt-5">
               <button
                 onClick={() => setShowUnknownIngredients(!showUnknownIngredients)}
-                className="flex items-center gap-2 px-4 py-2.5 bg-white border border-amber-300 rounded-xl shadow-sm text-amber-800 text-sm font-bold hover:bg-amber-50 transition-colors w-full sm:w-auto"
+                className="flex items-center gap-2 px-4 py-2.5 bg-white dark:bg-slate-800 border border-amber-300 dark:border-amber-700/70 rounded-xl shadow-sm text-amber-800 dark:text-amber-300 text-sm font-bold hover:bg-amber-50 dark:hover:bg-amber-950/40 transition-colors w-full sm:w-auto"
               >
                 <span className="relative flex h-2.5 w-2.5">
                   <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75"></span>
                   <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-rose-500"></span>
                 </span>
                 <span>Bahan Asing Ditemukan ({result.engineResult.unknownIngredients.length})</span>
-                <span className="ml-auto sm:ml-2 text-amber-500">{showUnknownIngredients ? '▲' : '▼'}</span>
+                <span className="ml-auto sm:ml-2 text-amber-500 dark:text-amber-400">{showUnknownIngredients ? '▲' : '▼'}</span>
               </button>
 
               {showUnknownIngredients && (
-                <div className="mt-4 p-5 bg-white rounded-2xl border border-amber-200 shadow-sm animate-in slide-in-from-top-2">
-                  <div className="bg-amber-50/50 p-4 rounded-xl text-sm text-amber-900 font-medium leading-relaxed mb-5 border border-amber-100 flex gap-4 items-start">
+                <div className="mt-4 p-5 bg-white dark:bg-slate-800/80 rounded-2xl border border-amber-200 dark:border-amber-800/60 shadow-sm animate-in slide-in-from-top-2">
+                  <div className="bg-amber-50/50 dark:bg-amber-950/30 p-4 rounded-xl text-sm text-amber-900 dark:text-amber-200 font-medium leading-relaxed mb-5 border border-amber-100 dark:border-amber-800/50 flex gap-4 items-start">
                     <span className="text-2xl">⚠️</span>
                     <div>
-                      <p className="font-bold mb-1 text-amber-800">Telah Dilaporkan Secara Otomatis</p>
+                      <p className="font-bold mb-1 text-amber-800 dark:text-amber-300">Telah Dilaporkan Secara Otomatis</p>
                       <p>Sistem menemukan bahan asing pada formulasi ini. Jangan khawatir, sistem kami telah merekam dan mengirimkannya secara otomatis ke tim ahli untuk ditinjau dan dimasukkan ke dalam Kamus Induk.</p>
                     </div>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-[10px] font-bold text-amber-700 uppercase tracking-widest mr-2 w-full sm:w-auto mb-2 sm:mb-0">Daftar Bahan Asing:</span>
+                    <span className="text-[10px] font-bold text-amber-700 dark:text-amber-400 uppercase tracking-widest mr-2 w-full sm:w-auto mb-2 sm:mb-0">Daftar Bahan Asing:</span>
                     {result.engineResult.unknownIngredients.map((ing, idx) => (
-                      <div key={idx} className="bg-slate-50 px-3 py-1.5 rounded-lg border border-slate-200 shadow-inner">
-                        <span className="text-xs font-bold text-slate-500 lowercase">{ing}</span>
+                      <div key={idx} className="bg-slate-50 dark:bg-slate-900 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 shadow-inner">
+                        <span className="text-xs font-bold text-slate-500 dark:text-slate-300 lowercase">{ing}</span>
                       </div>
                     ))}
                   </div>
 
                   {/* Tombol Analisis AI — hanya tampil jika AI Hybrid aktif */}
                   {result.aiHybridData?.aiUnknownAnalysis && (
-                    <div className="mt-4 pt-4 border-t border-amber-100">
+                    <div className="mt-4 pt-4 border-t border-amber-100 dark:border-amber-800/40">
                       <button
                         onClick={() => setShowAiUnknownAnalysis(!showAiUnknownAnalysis)}
-                        className="flex items-center gap-2 px-4 py-2.5 bg-indigo-50 border border-indigo-200 rounded-xl text-indigo-700 text-sm font-bold hover:bg-indigo-100 transition-colors w-full sm:w-auto"
+                        className="flex items-center gap-2 px-4 py-2.5 bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800/60 rounded-xl text-indigo-700 dark:text-indigo-300 text-sm font-bold hover:bg-indigo-100 dark:hover:bg-indigo-900/40 transition-colors w-full sm:w-auto"
                       >
                         <span>🤖</span>
                         <span>Analisis Bahan Asing (Oleh AI)</span>
@@ -717,7 +717,7 @@ export default function SingleAnalyzerHasil2({
                       </button>
 
                       {showAiUnknownAnalysis && (
-                        <div className="mt-3 p-4 bg-indigo-50/50 rounded-xl border border-indigo-100 text-xs text-indigo-900 font-medium leading-relaxed">
+                        <div className="mt-3 p-4 bg-indigo-50/50 dark:bg-indigo-950/30 rounded-xl border border-indigo-100 dark:border-indigo-800/50 text-xs text-indigo-900 dark:text-indigo-200 font-medium leading-relaxed">
                           {result.aiHybridData.aiUnknownAnalysis}
                         </div>
                       )}
@@ -880,22 +880,22 @@ export default function SingleAnalyzerHasil2({
                     if (status === "SANGAT_DIREKOMENDASIKAN") {
                       title = "Sangat Direkomendasikan";
                       desc = "Formulasi ideal untuk kulit Anda. Bebas dari penalti aktif yang tidak termitigasi.";
-                      style = "from-emerald-500/10 to-teal-600/5 border-emerald-255 dark:border-teal-900/40 text-emerald-800 dark:text-emerald-300";
+                      style = "from-emerald-500/10 to-teal-600/5 border-emerald-200 dark:border-teal-900/40 text-emerald-800 dark:text-emerald-300";
                       emoji = "✨";
                     } else if (status === "DIREKOMENDASIKAN") {
                       title = "Cocok";
                       desc = "Formulasi kompatibel dengan jenis kulit Anda secara umum. Hanya ada penalti minor yang tidak membahayakan.";
-                      style = "from-blue-500/10 to-indigo-650/5 border-blue-200 dark:border-indigo-900/30 text-blue-800 dark:text-blue-300";
+                      style = "from-blue-500/10 to-indigo-600/5 border-blue-200 dark:border-indigo-900/30 text-blue-800 dark:text-blue-300";
                       emoji = "✅";
                     } else if (status === "BOLEH_DICOBA") {
                       title = "Perlu Patch Test / Boleh Dicoba";
                       desc = "Formulasi memiliki bahan aktif kuat atau kulit Anda sensitif. Dianjurkan melakukan tes usap terlebih dahulu.";
-                      style = "from-amber-500/10 to-orange-600/5 border-amber-250 dark:border-orange-950/30 text-amber-800 dark:text-amber-300";
+                      style = "from-amber-500/10 to-orange-600/5 border-amber-200 dark:border-orange-950/30 text-amber-800 dark:text-amber-300";
                       emoji = "⚠️";
                     } else if (status === "KURANG_DISARANKAN") {
                       title = "Kurang Disarankan";
                       desc = "Mengandung bahan blacklist tipe kulit di konsentrasi rendah, atau iritan tinggi yang berisiko memicu breakout.";
-                      style = "from-orange-500/10 to-red-650/5 border-orange-200 dark:border-red-950/30 text-orange-800 dark:text-orange-300";
+                      style = "from-orange-500/10 to-red-600/5 border-orange-200 dark:border-red-950/30 text-orange-800 dark:text-orange-300";
                       emoji = "❌";
                     } else {
                       title = "Sangat Tidak Disarankan";
@@ -942,12 +942,12 @@ export default function SingleAnalyzerHasil2({
                       <h4 className="text-xs font-black text-slate-700 dark:text-slate-300 uppercase tracking-widest mb-4 flex items-center gap-2">
                         <span>🛡️</span> Penyelamatan & Netralisasi Risiko Bahan
                       </h4>
-                      <p className="text-xs text-slate-550 dark:text-slate-400 mb-4 font-medium leading-relaxed">
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mb-4 font-medium leading-relaxed">
                         Sistem mendeteksi potensi efek negatif bahan berikut yang berhasil dimitigasi atau dinetralkan oleh keberadaan bahan penyeimbang (buffer/soothing) atau karena karakteristik jenis produk:
                       </p>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         {result.aiHybridData.adjustmentsSummary.map((adj, idx) => (
-                          <div key={idx} className="bg-white/85 dark:bg-slate-850 p-4 rounded-xl border border-slate-100 dark:border-slate-800 shadow-sm flex flex-col justify-between">
+                          <div key={idx} className="bg-white/85 dark:bg-slate-800/80 p-4 rounded-xl border border-slate-100 dark:border-slate-700 shadow-sm flex flex-col justify-between">
                             <div>
                               <div className="flex items-center justify-between gap-2 mb-2">
                                 <span className="text-[10px] font-black text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 px-2.5 py-0.5 rounded-md">
@@ -961,14 +961,14 @@ export default function SingleAnalyzerHasil2({
                                 Risiko Pemicu: <span className="text-rose-600 dark:text-rose-400 font-extrabold">{adj.trigger}</span>
                               </h5>
                               {adj.neutralizers && adj.neutralizers.length > 0 && (
-                                <p className="text-[11px] text-slate-550 dark:text-slate-400 font-semibold mt-1.5 leading-relaxed">
+                                <p className="text-[11px] text-slate-500 dark:text-slate-400 font-semibold mt-1.5 leading-relaxed">
                                   Dinetralkan oleh: <span className="text-emerald-600 dark:text-emerald-400 font-extrabold">{adj.neutralizers.join(', ')}</span>
                                 </p>
                               )}
                               
                               <button
                                 onClick={() => setActiveMitigationDetail(adj)}
-                                className="mt-3.5 w-full py-2 px-3 bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/40 dark:hover:bg-indigo-900/30 text-indigo-700 dark:text-indigo-400 text-[10px] font-black uppercase tracking-wider rounded-xl transition-colors border border-indigo-150/20 flex items-center justify-center gap-1 active:scale-[0.98]"
+                                className="mt-3.5 w-full py-2 px-3 bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/40 dark:hover:bg-indigo-900/40 text-indigo-700 dark:text-indigo-400 text-[10px] font-black uppercase tracking-wider rounded-xl transition-colors border border-indigo-200/60 dark:border-indigo-800/50 flex items-center justify-center gap-1 active:scale-[0.98]"
                               >
                                 🔍 Lihat Penjelasan Ilmiah
                               </button>
@@ -989,7 +989,7 @@ export default function SingleAnalyzerHasil2({
                         <div className="space-y-3">
                           <h5 className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 uppercase tracking-widest">Sinergi Positif</h5>
                           {result.aiHybridData.synergyAnalysis.map((syn, idx) => (
-                            <div key={idx} className="flex items-start gap-2.5 text-xs bg-white/85 dark:bg-slate-850 p-3.5 rounded-xl border border-slate-100 dark:border-slate-800 shadow-sm">
+                            <div key={idx} className="flex items-start gap-2.5 text-xs bg-white/85 dark:bg-slate-800/80 p-3.5 rounded-xl border border-slate-100 dark:border-slate-700 shadow-sm">
                               <span className="text-emerald-500 shrink-0 mt-0.5">✅</span>
                               <div>
                                 <span className="font-bold text-slate-800 dark:text-slate-200">{syn.pair}</span>
@@ -1005,11 +1005,11 @@ export default function SingleAnalyzerHasil2({
                         <div className="space-y-3 mt-4 pt-4 border-t border-indigo-50 dark:border-indigo-900/20">
                           <h5 className="text-[10px] font-bold text-rose-600 dark:text-rose-400 uppercase tracking-widest">Interaksi Perlu Perhatian</h5>
                           {result.aiHybridData.warningsAndAdvice.clashes.map((clash, idx) => (
-                            <div key={idx} className="bg-white/85 dark:bg-slate-850 p-3.5 rounded-xl border border-slate-100 dark:border-slate-800 shadow-sm">
+                            <div key={idx} className="bg-white/85 dark:bg-slate-800/80 p-3.5 rounded-xl border border-slate-100 dark:border-slate-700 shadow-sm">
                               <div className="flex items-center gap-2 mb-1.5">
-                                <span className={`text-[10px] font-black px-2 py-0.5 rounded-md shrink-0 ${clash.severity === 'HIGH' ? 'bg-rose-100 text-rose-700 dark:bg-rose-900/40' :
-                                  clash.severity === 'MEDIUM' ? 'bg-amber-100 text-amber-700 dark:bg-amber-900/40' :
-                                    'bg-blue-100 text-blue-700 dark:bg-blue-900/40'
+                                <span className={`text-[10px] font-black px-2 py-0.5 rounded-md shrink-0 ${clash.severity === 'HIGH' ? 'bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300' :
+                                  clash.severity === 'MEDIUM' ? 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300' :
+                                    'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300'
                                   }`}>
                                   {clash.severity === 'HIGH' ? '🔴 Tinggi' : clash.severity === 'MEDIUM' ? '🟡 Sedang' : '🔵 Rendah'}
                                 </span>
@@ -1025,7 +1025,7 @@ export default function SingleAnalyzerHasil2({
                       )}
 
                       {(!result.aiHybridData.synergyAnalysis?.length && !result.aiHybridData.warningsAndAdvice?.clashes?.length) && (
-                        <p className="text-xs text-slate-500 italic">Tidak ada sinergi spesifik atau peringatan interaksi bahan yang perlu dikhawatirkan.</p>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 italic">Tidak ada sinergi spesifik atau peringatan interaksi bahan yang perlu dikhawatirkan.</p>
                       )}
                     </div>
                   </div>
