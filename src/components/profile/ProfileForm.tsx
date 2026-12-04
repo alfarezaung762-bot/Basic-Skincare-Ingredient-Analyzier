@@ -41,6 +41,12 @@ export default function ProfileForm({ initialData }: ProfileFormProps) {
   const [isSensitive, setIsSensitive] = useState(false);
 
   useEffect(() => {
+    if (localStorage.getItem("theme") === "dark") {
+      document.documentElement.setAttribute("data-theme", "dark");
+    }
+  }, []);
+
+  useEffect(() => {
     let currentSkinType = initialData?.skinType || "Normal";
 
     const quizResult = localStorage.getItem("quizSkinType");
@@ -165,65 +171,65 @@ export default function ProfileForm({ initialData }: ProfileFormProps) {
       {/* --- KOTAK FORM UTAMA --- */}
       <motion.form
         variants={formVariants} initial="hidden" animate="visible" onSubmit={handleSubmit}
-        className="w-full mx-auto space-y-6 sm:space-y-8 glass-card p-6 sm:p-8 md:p-10 rounded-3xl shadow-[0_8px_40px_rgba(13,148,136,0.08)] relative z-10 border border-slate-200/80"
+        className="w-full mx-auto space-y-6 sm:space-y-8 glass-card p-6 sm:p-8 md:p-10 rounded-3xl shadow-[0_8px_40px_rgba(13,148,136,0.08)] relative z-10 border border-slate-200/80 dark:border-slate-700/60"
       >
         {error && (
-          <motion.div variants={itemVariants} className="p-4 bg-red-50 text-red-700 rounded-xl text-sm font-medium border border-red-200 shadow-sm">
+          <motion.div variants={itemVariants} className="p-4 bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 rounded-xl text-sm font-medium border border-red-200 dark:border-red-800/60 shadow-sm">
             {error}
           </motion.div>
         )}
 
         {/* 1. Nama Panggilan */}
         <motion.div variants={itemVariants} className="space-y-3">
-          <label htmlFor="name" className="block text-sm font-bold text-gray-900">1. Siapa namamu?</label>
-          <input id="name" type="text" required value={formData.name} onChange={(e) => setFormData({ ...formData, name: e.target.value })} className="w-full px-4 py-3 rounded-xl premium-input text-gray-900 font-medium text-sm" />
+          <label htmlFor="name" className="block text-sm font-bold text-gray-900 dark:text-slate-100">1. Siapa namamu?</label>
+          <input id="name" type="text" required value={formData.name} onChange={(e) => setFormData({ ...formData, name: e.target.value })} className="w-full px-4 py-3 rounded-xl premium-input text-gray-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 font-medium text-sm" />
         </motion.div>
 
         {/* 2. Jenis Kulit */}
         <motion.div variants={itemVariants} className="space-y-3">
           <div className="flex justify-between items-end mb-2">
-            <label className="block text-sm font-bold text-gray-900">2. Apa jenis kulitmu?</label>
-            <Link href="/quiz" className="text-xs font-bold text-teal-700 bg-teal-50 px-3 py-1.5 rounded-lg border border-teal-200 hover:bg-teal-100 hover:shadow-md transition-all flex items-center gap-1 group btn-press">
+            <label className="block text-sm font-bold text-gray-900 dark:text-slate-100">2. Apa jenis kulitmu?</label>
+            <Link href="/quiz" className="text-xs font-bold text-teal-700 dark:text-teal-300 bg-teal-50 dark:bg-teal-950/50 px-3 py-1.5 rounded-lg border border-teal-200 dark:border-teal-800 hover:bg-teal-100 dark:hover:bg-teal-900/60 hover:shadow-md transition-all flex items-center gap-1 group btn-press">
               <span className="group-hover:animate-bounce">🤔</span> Bingung? Lakukan Tes !!!
             </Link>
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             {["Normal", "Kering", "Berminyak", "Kombinasi"].map((type) => (
-              <button key={type} type="button" onClick={() => handleBaseSkinChange(type)} className={`py-3 px-4 rounded-xl border-2 text-sm font-bold transform active:scale-95 transition-all ${baseSkin === type ? "bg-gradient-to-br from-teal-500 to-cyan-500 text-white border-teal-500 shadow-lg shadow-teal-200/50" : "bg-white text-gray-600 border-slate-300 shadow-sm hover:border-teal-400 hover:bg-teal-50/50 hover:shadow-md"}`}>
+              <button key={type} type="button" onClick={() => handleBaseSkinChange(type)} className={`py-3 px-4 rounded-xl border-2 text-sm font-bold transform active:scale-95 transition-all ${baseSkin === type ? "bg-gradient-to-br from-teal-500 to-cyan-500 text-white border-teal-500 shadow-lg shadow-teal-200/50 dark:shadow-teal-900/40" : "bg-white dark:bg-slate-800/80 text-gray-600 dark:text-slate-300 border-slate-300 dark:border-slate-700 shadow-sm hover:border-teal-400 dark:hover:border-teal-500 hover:bg-teal-50/50 dark:hover:bg-slate-800 hover:shadow-md"}`}>
                 {type}
               </button>
             ))}
           </div>
 
-          <div className={`flex items-center gap-3 p-4 rounded-xl mt-3 transition-all border-2 ${isSensitive ? "bg-amber-50/80 border-amber-300 shadow-sm" : "bg-white border-slate-300 shadow-sm hover:bg-amber-50/30 hover:border-amber-300"}`}>
-            <input type="checkbox" id="sensitive" checked={isSensitive} onChange={(e) => handleSensitiveToggle(e.target.checked)} className="w-5 h-5 text-amber-600 bg-white border-gray-300 rounded focus:ring-amber-500 cursor-pointer accent-amber-500" />
-            <label htmlFor="sensitive" className="text-sm font-bold text-slate-800 cursor-pointer select-none">Kulit saya rentan Kemerahan / Sensitif 🌡️</label>
+          <div className={`flex items-center gap-3 p-4 rounded-xl mt-3 transition-all border-2 ${isSensitive ? "bg-amber-50/80 dark:bg-amber-950/40 border-amber-300 dark:border-amber-700/70 shadow-sm" : "bg-white dark:bg-slate-800/80 border-slate-300 dark:border-slate-700 shadow-sm hover:bg-amber-50/30 dark:hover:bg-amber-950/20 hover:border-amber-300 dark:hover:border-amber-700/60"}`}>
+            <input type="checkbox" id="sensitive" checked={isSensitive} onChange={(e) => handleSensitiveToggle(e.target.checked)} className="w-5 h-5 text-amber-600 bg-white dark:bg-slate-800 border-gray-300 dark:border-slate-600 rounded focus:ring-amber-500 cursor-pointer accent-amber-500" />
+            <label htmlFor="sensitive" className="text-sm font-bold text-slate-800 dark:text-slate-200 cursor-pointer select-none">Kulit saya rentan Kemerahan / Sensitif 🌡️</label>
           </div>
         </motion.div>
 
         {/* 3. Umur */}
         <motion.div variants={itemVariants} className="space-y-3">
-          <label htmlFor="age" className="block text-sm font-bold text-gray-900">3. Berapa umurmu?</label>
-          <input id="age" type="number" required min="10" max="100" value={formData.age} onChange={(e) => setFormData({ ...formData, age: e.target.value })} placeholder="Contoh: 22" className="w-full px-4 py-3 rounded-xl premium-input text-gray-900 font-medium text-sm" />
+          <label htmlFor="age" className="block text-sm font-bold text-gray-900 dark:text-slate-100">3. Berapa umurmu?</label>
+          <input id="age" type="number" required min="10" max="100" value={formData.age} onChange={(e) => setFormData({ ...formData, age: e.target.value })} placeholder="Contoh: 22" className="w-full px-4 py-3 rounded-xl premium-input text-gray-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 font-medium text-sm" />
         </motion.div>
 
         {/* Kondisi Khusus: Hamil */}
-        <motion.div variants={itemVariants} className={`flex items-center gap-3 p-4 rounded-xl transition-all border-2 ${formData.isPregnantOrNursing ? "bg-indigo-50/80 border-indigo-300 shadow-sm" : "bg-white border-slate-300 shadow-sm hover:bg-indigo-50/30 hover:border-indigo-300"}`}>
-          <input type="checkbox" id="pregnant" checked={formData.isPregnantOrNursing} onChange={(e) => setFormData({ ...formData, isPregnantOrNursing: e.target.checked })} className="w-5 h-5 text-indigo-600 bg-white border-gray-300 rounded focus:ring-indigo-500 cursor-pointer accent-indigo-500" />
-          <label htmlFor="pregnant" className="text-sm font-bold text-slate-800 cursor-pointer select-none">Saya sedang Hamil atau Menyusui 🤰</label>
+        <motion.div variants={itemVariants} className={`flex items-center gap-3 p-4 rounded-xl transition-all border-2 ${formData.isPregnantOrNursing ? "bg-indigo-50/80 dark:bg-indigo-950/40 border-indigo-300 dark:border-indigo-700/70 shadow-sm" : "bg-white dark:bg-slate-800/80 border-slate-300 dark:border-slate-700 shadow-sm hover:bg-indigo-50/30 dark:hover:bg-indigo-950/20 hover:border-indigo-300 dark:hover:border-indigo-700/60"}`}>
+          <input type="checkbox" id="pregnant" checked={formData.isPregnantOrNursing} onChange={(e) => setFormData({ ...formData, isPregnantOrNursing: e.target.checked })} className="w-5 h-5 text-indigo-600 bg-white dark:bg-slate-800 border-gray-300 dark:border-slate-600 rounded focus:ring-indigo-500 cursor-pointer accent-indigo-500" />
+          <label htmlFor="pregnant" className="text-sm font-bold text-slate-800 dark:text-slate-200 cursor-pointer select-none">Saya sedang Hamil atau Menyusui 🤰</label>
         </motion.div>
 
         {/* 4. Tingkat Keparahan */}
         <motion.div variants={itemVariants} className="space-y-3">
-          <label className="block text-sm font-bold text-gray-900">4. Tingkat Keparahan Kulit (Jerawat)</label>
+          <label className="block text-sm font-bold text-gray-900 dark:text-slate-100">4. Tingkat Keparahan Kulit (Jerawat)</label>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             {[
               { id: "BIASA", label: "Biasa / Normal" },
               { id: "SEDANG", label: "Sedang (Beruntusan)" },
               { id: "PARAH", label: "Parah (Meradang)" },
             ].map((item) => (
-              <button key={item.id} type="button" onClick={() => setFormData({ ...formData, severity: item.id })} className={`py-3 px-4 rounded-xl border-2 text-sm font-bold transform active:scale-95 transition-all ${formData.severity === item.id ? "bg-gradient-to-br from-teal-500 to-cyan-500 text-white border-teal-500 shadow-lg shadow-teal-200/50" : "bg-white text-gray-600 border-slate-300 shadow-sm hover:border-teal-400 hover:bg-teal-50/50 hover:shadow-md"}`}>
+              <button key={item.id} type="button" onClick={() => setFormData({ ...formData, severity: item.id })} className={`py-3 px-4 rounded-xl border-2 text-sm font-bold transform active:scale-95 transition-all ${formData.severity === item.id ? "bg-gradient-to-br from-teal-500 to-cyan-500 text-white border-teal-500 shadow-lg shadow-teal-200/50 dark:shadow-teal-900/40" : "bg-white dark:bg-slate-800/80 text-gray-600 dark:text-slate-300 border-slate-300 dark:border-slate-700 shadow-sm hover:border-teal-400 dark:hover:border-teal-500 hover:bg-teal-50/50 dark:hover:bg-slate-800 hover:shadow-md"}`}>
                 {item.label}
               </button>
             ))}
@@ -233,12 +239,12 @@ export default function ProfileForm({ initialData }: ProfileFormProps) {
         {/* 5. Fokus Utama (Multi-Select V3) */}
         <motion.div variants={itemVariants} className="space-y-3">
           <div className="flex justify-between items-end">
-            <label className="block text-sm font-bold text-gray-900">5. Apa fokus utama skincare-mu?</label>
-            <span className={`text-xs font-bold px-2 py-1 rounded-lg ${selectedFocuses.length === 3 ? "bg-amber-100 text-amber-700" : "bg-teal-50 text-teal-600"}`}>
+            <label className="block text-sm font-bold text-gray-900 dark:text-slate-100">5. Apa fokus utama skincare-mu?</label>
+            <span className={`text-xs font-bold px-2 py-1 rounded-lg border ${selectedFocuses.length === 3 ? "bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border-amber-200/60 dark:border-amber-800/60" : "bg-teal-50 dark:bg-teal-950/60 text-teal-600 dark:text-teal-300 border-teal-200/60 dark:border-teal-800/60"}`}>
               {selectedFocuses.length}/3 Terpilih
             </span>
           </div>
-          <p className="text-[11px] font-medium text-gray-500 mb-2">Kamu bisa memilih maksimal 3 fokus untuk menghindari iritasi akibat terlalu banyak bahan aktif.</p>
+          <p className="text-[11px] font-medium text-gray-500 dark:text-slate-400 mb-2">Kamu bisa memilih maksimal 3 fokus untuk menghindari iritasi akibat terlalu banyak bahan aktif.</p>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {focusOptions.map((item) => {
@@ -252,8 +258,8 @@ export default function ProfileForm({ initialData }: ProfileFormProps) {
                   disabled={isDisabled}
                   onClick={() => handleFocusToggle(item.id)}
                   className={`py-3 px-4 rounded-xl border-2 text-sm font-bold transform active:scale-95 transition-all text-left flex items-center gap-2 
-                    ${isSelected ? "bg-gradient-to-br from-teal-500 to-cyan-500 text-white border-teal-500 shadow-lg shadow-teal-200/50" : "bg-white text-gray-600 border-slate-300 shadow-sm"}
-                    ${isDisabled ? "opacity-50 cursor-not-allowed" : "hover:border-teal-400 hover:bg-teal-50/50 hover:shadow-md"}
+                    ${isSelected ? "bg-gradient-to-br from-teal-500 to-cyan-500 text-white border-teal-500 shadow-lg shadow-teal-200/50 dark:shadow-teal-900/40" : "bg-white dark:bg-slate-800/80 text-gray-600 dark:text-slate-300 border-slate-300 dark:border-slate-700 shadow-sm"}
+                    ${isDisabled ? "opacity-50 cursor-not-allowed" : "hover:border-teal-400 dark:hover:border-teal-500 hover:bg-teal-50/50 dark:hover:bg-slate-800 hover:shadow-md"}
                   `}
                 >
                   <span className="text-base">{item.icon}</span> {item.id}
@@ -265,14 +271,14 @@ export default function ProfileForm({ initialData }: ProfileFormProps) {
 
         {/* 6. Alergi */}
         <motion.div variants={itemVariants} className="space-y-3">
-          <label htmlFor="allergies" className="block text-sm font-bold text-gray-900">6. Alergi Bahan / Sensitivitas (Opsional)</label>
-          <input id="allergies" type="text" value={formData.allergies} onChange={(e) => setFormData({ ...formData, allergies: e.target.value })} placeholder="Contoh: Fragrance, Alcohol..." className="w-full px-4 py-3 rounded-xl premium-input text-gray-900 font-medium text-sm" />
+          <label htmlFor="allergies" className="block text-sm font-bold text-gray-900 dark:text-slate-100">6. Alergi Bahan / Sensitivitas (Opsional)</label>
+          <input id="allergies" type="text" value={formData.allergies} onChange={(e) => setFormData({ ...formData, allergies: e.target.value })} placeholder="Contoh: Fragrance, Alcohol..." className="w-full px-4 py-3 rounded-xl premium-input text-gray-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 font-medium text-sm" />
         </motion.div>
 
         <motion.div variants={itemVariants} className="pt-4 space-y-3">
           <Link
             href="/profile/firstprofile"
-            className="w-full py-3 border-2 border-teal-200 bg-gradient-to-r from-teal-50 to-cyan-50 text-teal-600 font-bold rounded-xl hover:from-teal-100 hover:to-cyan-100 transition-all text-sm flex justify-center items-center gap-2 hover:border-teal-300 btn-press"
+            className="w-full py-3 border-2 border-teal-200 dark:border-teal-800/70 bg-gradient-to-r from-teal-50 to-cyan-50 dark:from-teal-950/50 dark:to-cyan-950/50 text-teal-600 dark:text-teal-300 font-bold rounded-xl hover:from-teal-100 hover:to-cyan-100 dark:hover:from-teal-900/60 dark:hover:to-cyan-900/60 transition-all text-sm flex justify-center items-center gap-2 hover:border-teal-300 dark:hover:border-teal-700 btn-press"
           >
             ✨ Isi Ulang Profil lewat Kuesioner
           </Link>
