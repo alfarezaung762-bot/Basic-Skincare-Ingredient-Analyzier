@@ -1,9 +1,12 @@
 // src/app/api/admin/products/route.ts
 import { NextResponse } from "next/server";
+import { Prisma, ProductType } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 
 // Mencegah Next.js melakukan cache agar tabel admin selalu menampilkan data terbaru
 export const dynamic = "force-dynamic";
+
+const VALID_PRODUCT_TYPES = new Set<string>(Object.values(ProductType));
 
 // ========================================================
 // 1. POST: Menyimpan data produk baru ke Katalog
@@ -17,15 +20,14 @@ export async function POST(req: Request) {
       gambarUrl,
       tautanAfiliasi,
       komposisiAsli,
-      fokusProduk, // Akan berisi teks gabungan dari kotak centang
+      fokusProduk,
       isPinKreator,
       masalahKulitPin,
-      catatanKreator, // Menggantikan rating dan teksUlasan
+      catatanKreator,
       targetSkinTypes,
       tagKhusus,
     } = body;
 
-    // Validasi sederhana agar data yang masuk tidak kosong
     if (!namaProduk || !tipeProduk || !komposisiAsli) {
       return NextResponse.json(
         { message: "Data produk tidak lengkap (Nama, Tipe, dan Komposisi wajib diisi)" },
@@ -33,11 +35,10 @@ export async function POST(req: Request) {
       );
     }
 
-    // Memasukkan data ke dalam tabel ProductCatalog
     const newProduct = await prisma.productCatalog.create({
       data: {
         namaProduk,
-        tipeProduk, // Akan berisi "FACEWASH", "MOISTURIZER", atau "SUNSCREEN"
+        tipeProduk,
         gambarUrl: gambarUrl || "",
         tautanAfiliasi: tautanAfiliasi || "",
         komposisiAsli,
@@ -54,25 +55,113 @@ export async function POST(req: Request) {
       { message: "Produk berhasil ditambahkan ke katalog", data: newProduct },
       { status: 200 }
     );
-  } catch (error: any) {
-    console.error("POST Product Error:", error.message);
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : "Unknown error";
+    console.error("POST Product Error:", message);
     return NextResponse.json({ message: "Gagal menyimpan produk ke sistem" }, { status: 500 });
   }
 }
 
 // ========================================================
-// 2. GET: Mengambil daftar seluruh produk untuk Dasbor Admin
+// 2. GET: Mengambil daftar produk untuk Dasbor Admin
+// Mendukung paginasi server-side (?page=&limit=&search=&category=&skinType=&sort=)
 // ========================================================
-export async function GET() {
+export async function GET(req: Request) {
   try {
-    // Mengambil seluruh produk, diurutkan dari yang paling baru ditambahkan
-    const products = await prisma.productCatalog.findMany({
-      orderBy: { createdAt: 'desc' },
-    });
+    const { searchParams } = new URL(req.url);
+    const isPaginated = searchParams.has("page") || searchParams.has("limit");
 
-    return NextResponse.json(products, { status: 200 });
-  } catch (error: any) {
-    console.error("GET Products Error:", error.message);
+    // Pertahankan respons array penuh untuk pemanggil lama (create, edit)
+    if (!isPaginated) {
+      const products = await prisma.productCatalog.findMany({
+        orderBy: { createdAt: "desc" },
+      });
+      return NextResponse.json(products, { status: 200 });
+    }
+
+    const page = Math.max(1, Number.parseInt(searchParams.get("page") || "1", 10) || 1);
+    const limit = Math.min(
+      50,
+      Math.max(1, Number.parseInt(searchParams.get("limit") || "10", 10) || 10)
+    );
+    const search = (searchParams.get("search") || "").trim();
+    const category = searchParams.get("category") || "ALL";
+    const skinType = (searchParams.get("skinType") || "ALL").trim();
+    const sort = searchParams.get("sort") || "NEWEST";
+
+    const where: Prisma.ProductCatalogWhereInput = {};
+
+    if (search) {
+      where.OR = [
+        { namaProduk: { contains: search, mode: "insensitive" } },
+        { fokusProduk: { contains: search, mode: "insensitive" } },
+        { tagKhusus: { contains: search, mode: "insensitive" } },
+      ];
+    }
+
+    if (category !== "ALL" && VALID_PRODUCT_TYPES.has(category)) {
+      where.tipeProduk = category as ProductType;
+    }
+
+    if (skinType && skinType !== "ALL") {
+      where.targetSkinTypes = { contains: skinType, mode: "insensitive" };
+    }
+
+    let orderBy: Prisma.ProductCatalogOrderByWithRelationInput[] = [{ createdAt: "desc" }];
+    if (sort === "OLDEST") orderBy = [{ createdAt: "asc" }];
+    else if (sort === "A_Z") orderBy = [{ namaProduk: "asc" }];
+    else if (sort === "Z_A") orderBy = [{ namaProduk: "desc" }];
+    else if (sort === "PINNED") orderBy = [{ isPinKreator: "desc" }, { createdAt: "desc" }];
+
+    const hasFilter = Object.keys(where).length > 0;
+    const [totalCount, maybeFilteredCount] = await Promise.all([
+      prisma.productCatalog.count(),
+      hasFilter ? prisma.productCatalog.count({ where }) : Promise.resolve(null),
+    ]);
+
+    const filteredCount = maybeFilteredCount ?? totalCount;
+    const totalPages = Math.max(1, Math.ceil(filteredCount / limit));
+    const safePage = Math.min(page, totalPages);
+
+    const data =
+      filteredCount === 0
+        ? []
+        : await prisma.productCatalog.findMany({
+            where,
+            orderBy,
+            skip: (safePage - 1) * limit,
+            take: limit,
+            select: {
+              id: true,
+              namaProduk: true,
+              tipeProduk: true,
+              gambarUrl: true,
+              tautanAfiliasi: true,
+              fokusProduk: true,
+              isPinKreator: true,
+              targetSkinTypes: true,
+              tagKhusus: true,
+            },
+          });
+
+    return NextResponse.json(
+      {
+        data,
+        pagination: {
+          page: safePage,
+          limit,
+          totalItems: filteredCount,
+          totalPages,
+        },
+        stats: {
+          total: totalCount,
+        },
+      },
+      { status: 200 }
+    );
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : "Unknown error";
+    console.error("GET Products Error:", message);
     return NextResponse.json({ message: "Gagal mengambil data produk" }, { status: 500 });
   }
 }
@@ -82,7 +171,6 @@ export async function GET() {
 // ========================================================
 export async function DELETE(req: Request) {
   try {
-    // Mengambil ID produk dari parameter URL (misal: ?id=123)
     const { searchParams } = new URL(req.url);
     const id = searchParams.get("id");
 
@@ -95,8 +183,9 @@ export async function DELETE(req: Request) {
     });
 
     return NextResponse.json({ message: "Produk berhasil dihapus dari katalog" }, { status: 200 });
-  } catch (error: any) {
-    console.error("DELETE Product Error:", error.message);
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : "Unknown error";
+    console.error("DELETE Product Error:", message);
     return NextResponse.json({ message: "Gagal menghapus produk" }, { status: 500 });
   }
 }
@@ -122,7 +211,6 @@ export async function PUT(req: Request) {
       tagKhusus,
     } = body;
 
-    // Validasi sederhana agar sistem tahu produk mana yang harus diubah
     if (!id) {
       return NextResponse.json(
         { message: "Identitas (ID) produk tidak ditemukan." },
@@ -130,9 +218,8 @@ export async function PUT(req: Request) {
       );
     }
 
-    // Memperbarui data yang ada di dalam tabel ProductCatalog berdasarkan ID
     const updatedProduct = await prisma.productCatalog.update({
-      where: { id: id },
+      where: { id },
       data: {
         namaProduk,
         tipeProduk,
@@ -152,8 +239,12 @@ export async function PUT(req: Request) {
       { message: "Perubahan data produk berhasil disimpan.", data: updatedProduct },
       { status: 200 }
     );
-  } catch (error: any) {
-    console.error("PUT Product Error:", error.message);
-    return NextResponse.json({ message: "Gagal memperbarui data produk di sistem." }, { status: 500 });
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : "Unknown error";
+    console.error("PUT Product Error:", message);
+    return NextResponse.json(
+      { message: "Gagal memperbarui data produk di sistem." },
+      { status: 500 }
+    );
   }
 }
